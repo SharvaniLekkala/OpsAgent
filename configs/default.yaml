@@ -1,51 +1,25 @@
 seed: 42
 
 paths:
-  raw_dir: "data/raw"
-  processed_dir: "data/processed"
+  db_path: "data/building.duckdb"
+  checkpoint_db: "checkpoints/opsagent.sqlite"
+  runbooks_dir: "data/runbooks"
+  ground_truth_file: "evals/ground_truth.json"
+  scenarios_file: "evals/scenarios.yaml"
   results_dir: "results"
-  sections_file: "data/processed/sections.jsonl"
-  questions_file: "data/processed/questions.jsonl"
-  train_file: "data/processed/train.jsonl"
-  val_file: "data/processed/val.jsonl"
-  test_file: "data/processed/test.jsonl"
 
-ingestion:
-  target_min_leaves: 150
-  target_max_leaves: 400
-  min_leaf_words: 150
-  max_depth: 3
+simulation:
+  days: 14
+  step_minutes: 5
+  seed: 42
 
-question_generation:
-  questions_per_leaf: 15
-  dedup_cosine_threshold: 0.92
-  provider: "openai" # "openai", "anthropic", or "gemini"
-  model: "gpt-4o-mini"
-  api_key_env: "OPENAI_API_KEY"
+agent:
+  max_investigation_steps: 8
+  default_provider: "local" # "local" (rule/deterministic mock for eval or ollama) or "openai"
+  model: "qwen2.5:7b-instruct"
+  temperature: 0.1
+  timeout_seconds: 30
 
-split:
-  train_per_leaf: 10
-  val_per_leaf: 2
-  test_per_leaf: 3
-  leakage_cosine_threshold: 0.90
-
-models:
-  generator: "Qwen/Qwen2.5-1.5B-Instruct"
-  fallback_generator: "Qwen/Qwen2.5-0.5B-Instruct"
-  dense_embedder: "ibm-granite/granite-embedding-125m-english"
-  fallback_dense_embedder: "BAAI/bge-small-en-v1.5"
-
-training:
-  lora_r: 16
-  lora_alpha: 32
-  lora_dropout: 0.05
-  learning_rate: 0.0002
-  epochs: 3
-  max_seq_length: 128
-  per_device_train_batch_size: 4
-  gradient_accumulation_steps: 4
-  system_prompt: "Return the section path that answers the question."
-
-retrieval:
-  num_beams: 5
-  num_return_sequences: 3
+approval:
+  token_validity_seconds: 300
+  secret_salt: "opsagent-approval-secret-salt"

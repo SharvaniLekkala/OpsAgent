@@ -3,29 +3,31 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "stair-mini"
+name = "opsagent"
 version = "0.1.0"
-description = "Small reimplementation of IBM's STAIR paper"
+description = "Human-in-the-loop facilities maintenance agent with MCP tools and reliability eval suite"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "transformers>=4.44.0",
-    "peft>=0.12.0",
-    "trl>=0.10.0",
-    "datasets>=3.0.0",
-    "accelerate>=0.33.0",
-    "sentence-transformers>=3.0.0",
-    "rank-bm25>=0.2.2",
-    "pydantic>=2.0.0",
+    "duckdb>=1.1.0",
+    "mcp>=1.24.0",
+    "langgraph>=0.2.0",
+    "langchain>=0.3.0",
+    "langchain-core>=0.3.0",
+    "langchain-mcp-adapters>=0.1.0",
+    "pydantic>=2.7.0",
     "pyyaml>=6.0.0",
     "pytest>=8.0.0",
     "ruff>=0.5.0",
     "matplotlib>=3.8.0",
     "pandas>=2.0.0",
+    "numpy>=1.26.0",
+    "rich>=13.0.0",
+    "typer>=0.12.0",
 ]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 testpaths = ["tests"]
 
 [tool.ruff]
