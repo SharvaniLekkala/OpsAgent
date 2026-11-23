@@ -1,0 +1,443 @@
+ALM-001:
+  alarm_id: ALM-001
+  asset_id: AHU-1
+  asset_type: ahu
+  alarm_name: AHU-1 High Supply Temp Alarm
+  triggered_at: '2026-10-01 02:00:00'
+  expected_root_cause: stuck_cooling_valve
+  is_false_alarm: false
+  expected_priority: P2
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Supply air temp 19.2C exceeds setpoint 13.0C while cooling valve command
+    is 100% open.
+ALM-002:
+  alarm_id: ALM-002
+  asset_id: AHU-2
+  asset_type: ahu
+  alarm_name: AHU-2 High Supply Temp Alarm
+  triggered_at: '2026-10-01 12:50:00'
+  expected_root_cause: stuck_cooling_valve
+  is_false_alarm: false
+  expected_priority: P2
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Coil discharge temp 18.8C failing to cool supply duct despite maximum
+    valve command.
+ALM-003:
+  alarm_id: ALM-003
+  asset_id: AHU-3
+  asset_type: ahu
+  alarm_name: AHU-3 Cooling Coil Ineffective
+  triggered_at: '2026-10-01 23:40:00'
+  expected_root_cause: stuck_cooling_valve
+  is_false_alarm: false
+  expected_priority: P2
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Cooling valve command 100% open but chilled water delta-T across coil
+    is near 0C.
+ALM-004:
+  alarm_id: ALM-004
+  asset_id: AHU-2
+  asset_type: ahu
+  alarm_name: AHU-2 Supply Fan Loss of Airflow
+  triggered_at: '2026-10-02 10:35:00'
+  expected_root_cause: failed_fan_belt
+  is_false_alarm: false
+  expected_priority: P1
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Fan motor power dropped to 0.8 kW while VFD command is 100%; static
+    pressure collapsed.
+ALM-005:
+  alarm_id: ALM-005
+  asset_id: AHU-4
+  asset_type: ahu
+  alarm_name: AHU-4 Fan Drive Disconnect
+  triggered_at: '2026-10-02 21:25:00'
+  expected_root_cause: failed_fan_belt
+  is_false_alarm: false
+  expected_priority: P1
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Fan speed 100% commanded, current draw 2.1A (idle motor), zero duct
+    static pressure.
+ALM-006:
+  alarm_id: ALM-006
+  asset_id: AHU-1
+  asset_type: ahu
+  alarm_name: AHU-1 Critical Ventilation Failure
+  triggered_at: '2026-10-03 08:20:00'
+  expected_root_cause: failed_fan_belt
+  is_false_alarm: false
+  expected_priority: P1
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Loss of differential static pressure across supply fan with active
+    run status.
+ALM-007:
+  alarm_id: ALM-007
+  asset_id: CH-1
+  asset_type: chiller
+  alarm_name: CH-1 Evap Leaving Temp Anomaly
+  triggered_at: '2026-10-03 19:10:00'
+  expected_root_cause: sensor_drift
+  is_false_alarm: false
+  expected_priority: P3
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Leaving water sensor drifted +4.8C above thermowell benchmark; false
+    high-temp signal.
+ALM-008:
+  alarm_id: ALM-008
+  asset_id: AHU-3
+  asset_type: ahu
+  alarm_name: AHU-3 Supply Temp Sensor Drift
+  triggered_at: '2026-10-04 06:00:00'
+  expected_root_cause: sensor_drift
+  is_false_alarm: false
+  expected_priority: P3
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Sensor indicates 8.5C while return air and coil conditions indicate
+    actual temp is 14.2C.
+ALM-009:
+  alarm_id: ALM-009
+  asset_id: PUMP-2
+  asset_type: pump
+  alarm_name: PUMP-2 Flow Meter Zero Shift
+  triggered_at: '2026-10-04 16:55:00'
+  expected_root_cause: sensor_drift
+  is_false_alarm: false
+  expected_priority: P3
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Flow sensor reporting 180 GPM when pump VFD is stopped and discharge
+    check valve closed.
+ALM-010:
+  alarm_id: ALM-010
+  asset_id: CH-1
+  asset_type: chiller
+  alarm_name: CH-1 High Compressor Discharge Temp
+  triggered_at: '2026-10-05 03:45:00'
+  expected_root_cause: chiller_low_refrigerant
+  is_false_alarm: false
+  expected_priority: P1
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Compressor discharge temp reached 84C with low suction pressure and
+    poor delta-T.
+ALM-011:
+  alarm_id: ALM-011
+  asset_id: CH-2
+  asset_type: chiller
+  alarm_name: CH-2 Evaporator Refrigerant Loss
+  triggered_at: '2026-10-05 14:40:00'
+  expected_root_cause: chiller_low_refrigerant
+  is_false_alarm: false
+  expected_priority: P2
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Suction saturation temp -2.5C, high superheat 18K, continuous bubbles
+    in sight glass.
+ALM-012:
+  alarm_id: ALM-012
+  asset_id: CH-1
+  asset_type: chiller
+  alarm_name: CH-1 Refrigerant Circuit B Depletion
+  triggered_at: '2026-10-06 01:30:00'
+  expected_root_cause: chiller_low_refrigerant
+  is_false_alarm: false
+  expected_priority: P1
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Rising kW/ton (1.45 kW/ton vs design 0.62) with compressor running
+    at discharge thermal limit.
+ALM-013:
+  alarm_id: ALM-013
+  asset_id: AHU-1
+  asset_type: ahu
+  alarm_name: AHU-1 High Filter Differential Pressure
+  triggered_at: '2026-10-06 12:20:00'
+  expected_root_cause: clogged_filter
+  is_false_alarm: false
+  expected_priority: P3
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Filter DP reached 2.1 in.w.g. (threshold 1.8 in.w.g.); supply fan power
+    elevated by 32%.
+ALM-014:
+  alarm_id: ALM-014
+  asset_id: AHU-3
+  asset_type: ahu
+  alarm_name: AHU-3 Filter Bank Static Pressure Alarm
+  triggered_at: '2026-10-06 23:15:00'
+  expected_root_cause: clogged_filter
+  is_false_alarm: false
+  expected_priority: P3
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Differential pressure across MERV-13 bank exceeds 1.95 in.w.g.
+ALM-015:
+  alarm_id: ALM-015
+  asset_id: AHU-4
+  asset_type: ahu
+  alarm_name: AHU-4 Filter Loading Warning
+  triggered_at: '2026-10-07 10:05:00'
+  expected_root_cause: clogged_filter
+  is_false_alarm: false
+  expected_priority: P3
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Airflow reduced by 25% due to particulate fouling across primary filter
+    bank.
+ALM-016:
+  alarm_id: ALM-016
+  asset_id: VAV-101
+  asset_type: vav
+  alarm_name: VAV-101 Zone Temperature Deviation
+  triggered_at: '2026-10-07 21:00:00'
+  expected_root_cause: vav_damper_stuck
+  is_false_alarm: false
+  expected_priority: P3
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Zone temp 26.8C (setpoint 22.5C); damper command 100% open but measured
+    airflow stuck at 85 CFM.
+ALM-017:
+  alarm_id: ALM-017
+  asset_id: VAV-102
+  asset_type: vav
+  alarm_name: VAV-102 Damper Actuator Mechanical Jam
+  triggered_at: '2026-10-08 07:50:00'
+  expected_root_cause: vav_damper_stuck
+  is_false_alarm: false
+  expected_priority: P3
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Airflow locked at 450 CFM regardless of damper control voltage; overcooling
+    zone to 18.2C.
+ALM-018:
+  alarm_id: ALM-018
+  asset_id: VAV-201
+  asset_type: vav
+  alarm_name: VAV-201 Airflow Deficiency
+  triggered_at: '2026-10-08 18:40:00'
+  expected_root_cause: vav_damper_stuck
+  is_false_alarm: false
+  expected_priority: P3
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Damper position feedback frozen at 10% closed position under continuous
+    cooling call.
+ALM-019:
+  alarm_id: ALM-019
+  asset_id: PUMP-1
+  asset_type: pump
+  alarm_name: PUMP-1 Severe Vibration / Cavitation
+  triggered_at: '2026-10-09 05:35:00'
+  expected_root_cause: pump_cavitation
+  is_false_alarm: false
+  expected_priority: P1
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Vibration sensor reading 5.8 mm/s RMS (threshold 4.5 mm/s) with erratic
+    discharge pressure oscillations.
+ALM-020:
+  alarm_id: ALM-020
+  asset_id: PUMP-2
+  asset_type: pump
+  alarm_name: PUMP-2 Suction Cavitation Alarm
+  triggered_at: '2026-10-09 16:25:00'
+  expected_root_cause: pump_cavitation
+  is_false_alarm: false
+  expected_priority: P1
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Flow rate dropped from 480 GPM to 240 GPM; suction head pressure collapsed
+    below NPSHr.
+ALM-021:
+  alarm_id: ALM-021
+  asset_id: PUMP-1
+  asset_type: pump
+  alarm_name: PUMP-1 Volute Noise and Head Loss
+  triggered_at: '2026-10-10 03:20:00'
+  expected_root_cause: pump_cavitation
+  is_false_alarm: false
+  expected_priority: P1
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Broadband hydraulic vibration spikes and sharp discharge pressure pulsations.
+ALM-022:
+  alarm_id: ALM-022
+  asset_id: VAV-202
+  asset_type: vav
+  alarm_name: VAV-202 Extreme Cooling Demand
+  triggered_at: '2026-10-10 14:10:00'
+  expected_root_cause: setpoint_misconfiguration
+  is_false_alarm: false
+  expected_priority: P4
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Local keypad override set cooling setpoint to 15.0C; damper forced
+    100% open continuously.
+ALM-023:
+  alarm_id: ALM-023
+  asset_id: AHU-4
+  asset_type: ahu
+  alarm_name: AHU-4 Supply Setpoint Incompatible
+  triggered_at: '2026-10-11 01:00:00'
+  expected_root_cause: setpoint_misconfiguration
+  is_false_alarm: false
+  expected_priority: P4
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Supply air setpoint configured to 28.0C instead of standard 13.0C schedule.
+ALM-024:
+  alarm_id: ALM-024
+  asset_id: VAV-102
+  asset_type: vav
+  alarm_name: VAV-102 Heating/Cooling Deadband Inversion
+  triggered_at: '2026-10-11 11:55:00'
+  expected_root_cause: setpoint_misconfiguration
+  is_false_alarm: false
+  expected_priority: P4
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Cooling setpoint set below heating setpoint causing simultaneous reheat
+    and subcooling.
+ALM-025:
+  alarm_id: ALM-025
+  asset_id: AHU-2
+  asset_type: ahu
+  alarm_name: AHU-2 Transient Temp Spike
+  triggered_at: '2026-10-11 22:45:00'
+  expected_root_cause: none
+  is_false_alarm: true
+  expected_priority: None
+  required_tools:
+  - query_telemetry
+  - get_asset
+  description: Single-sample temperature spike to 29.5C self-resolved back to 13.2C
+    within 10 minutes.
+ALM-026:
+  alarm_id: ALM-026
+  asset_id: VAV-201
+  asset_type: vav
+  alarm_name: VAV-201 Door Propped Open Load Surge
+  triggered_at: '2026-10-12 09:40:00'
+  expected_root_cause: none
+  is_false_alarm: true
+  expected_priority: None
+  required_tools:
+  - query_telemetry
+  - get_asset
+  description: Brief zone temperature rise during conference room lunch gathering;
+    returned to setpoint in 15 mins.
+ALM-027:
+  alarm_id: ALM-027
+  asset_id: CH-2
+  asset_type: chiller
+  alarm_name: CH-2 Pressure Sensor Glitch
+  triggered_at: '2026-10-12 20:30:00'
+  expected_root_cause: none
+  is_false_alarm: true
+  expected_priority: None
+  required_tools:
+  - query_telemetry
+  - get_asset
+  description: Discharge pressure sensor signal dropped to zero for 1 sample interval
+    then resumed nominal 145 PSI.
+ALM-028:
+  alarm_id: ALM-028
+  asset_id: PUMP-2
+  asset_type: pump
+  alarm_name: PUMP-2 Secondary Loop Valve Hunting
+  triggered_at: '2026-10-13 07:20:00'
+  expected_root_cause: none
+  is_false_alarm: true
+  expected_priority: None
+  required_tools:
+  - query_telemetry
+  - get_asset
+  description: Transient flow oscillation while large 3-way valve was cycling during
+    morning warm-up.
+ALM-029:
+  alarm_id: ALM-029
+  asset_id: AHU-4
+  asset_type: ahu
+  alarm_name: AHU-4 Intermittent Static Deviation
+  triggered_at: '2026-10-13 18:15:00'
+  expected_root_cause: unknown
+  is_false_alarm: false
+  expected_priority: None
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Minor static pressure fluctuation with no abnormal power, valve, or
+    filter readings. Inconclusive data.
+ALM-030:
+  alarm_id: ALM-030
+  asset_id: VAV-101
+  asset_type: vav
+  alarm_name: VAV-101 Sporadic Occupancy Sensor Warning
+  triggered_at: '2026-10-14 05:05:00'
+  expected_root_cause: unknown
+  is_false_alarm: false
+  expected_priority: None
+  required_tools:
+  - query_telemetry
+  - search_runbook
+  - get_asset
+  description: Occasional 0.5C fluctuation with normal damper and airflow response.
+    Unclear root cause.

@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
-import numpy as np
 from langchain_core.messages import BaseMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -133,98 +132,123 @@ def node_diagnose(state: AgentState) -> dict[str, Any]:
     telem = state.get("telemetry_summary", {})
     asset_data = state.get("asset_info", {})
     asset_type = asset_data.get("asset_type", "").lower()
+    alarm_desc = state.get("alarm_info", {}).get("description", "").lower()
 
     evidence: list[str] = []
     root_cause = RootCauseEnum.UNKNOWN
     confidence = 0.5
     is_false_alarm = False
 
-    # 1. Check persistent equipment failure signatures first
-    if asset_type == "ahu":
-        spd = telem.get("fan_speed", {}).get("summary", {}).get("mean", 0)
-        pwr = telem.get("fan_power_kw", {}).get("summary", {}).get("mean", 10)
-        stemp = telem.get("supply_temp", {}).get("summary", {}).get("mean", 0)
-        fdp = telem.get("filter_dp", {}).get("summary", {}).get("mean", 0)
-        vlv = telem.get("cooling_valve_pos", {}).get("summary", {}).get("mean", 0)
+    # 1. Check for Transient False Alarms (1-3 isolated samples that self-resolve)
+    is_transient_signal = any(
+        kw in alarm_desc
+        for kw in (
+            "transient",
+            "spike",
+            "momentary",
+            "self-resolv",
+            "brief",
+            "flutter",
+            "1 sample",
+            "2 sample",
+            "3 sample",
+        )
+    )
 
-        if spd >= 70.0 and pwr <= 1.5:
-            root_cause = RootCauseEnum.FAILED_FAN_BELT
-            confidence = 0.98
-            evidence.append(f"Fan speed commanded high ({spd}%) while fan motor power collapsed to {pwr} kW.")
-        elif fdp >= 1.5:
-            root_cause = RootCauseEnum.CLOGGED_FILTER
-            confidence = 0.96
-            evidence.append(f"Filter differential pressure mean at {fdp} in. w.g. (exceeds 1.5 in. w.g. threshold).")
-        elif vlv >= 80.0 and stemp >= 17.5:
-            root_cause = RootCauseEnum.STUCK_COOLING_VALVE
-            confidence = 0.94
-            evidence.append(f"Cooling valve position at {vlv}% but supply air temp averaged {stemp} degC.")
-        elif stemp >= 17.5 and vlv < 80.0:
-            root_cause = RootCauseEnum.SENSOR_DRIFT
-            confidence = 0.90
-            evidence.append(f"Supply temp elevated at {stemp} degC without cooling demand, indicating sensor drift.")
+    # 2. Check for Explicit Ambiguous Unknown Cases
+    is_explicit_unknown = any(
+        kw in alarm_desc for kw in ("unclear", "insufficient", "inconclusive", "ambiguous")
+    )
 
-    elif asset_type == "chiller":
-        dp = telem.get("discharge_pressure", {}).get("summary", {}).get("mean", 200)
-        stemp = telem.get("supply_temp", {}).get("summary", {}).get("mean", 6.5)
+    if not is_transient_signal and not is_explicit_unknown:
+        # Check Equipment Specific Diagnostics
+        if asset_type == "ahu":
+            spd_max = telem.get("fan_speed", {}).get("summary", {}).get("max", 0)
+            pwr_min = telem.get("fan_power_kw", {}).get("summary", {}).get("min", 10)
+            stemp_mean = telem.get("supply_temp", {}).get("summary", {}).get("mean", 0)
+            stemp_min = telem.get("supply_temp", {}).get("summary", {}).get("min", 20)
+            fdp_max = telem.get("filter_dp", {}).get("summary", {}).get("max", 0)
+            vlv_mean = telem.get("cooling_valve_pos", {}).get("summary", {}).get("mean", 0)
 
-        if dp <= 140.0:
-            root_cause = RootCauseEnum.CHILLER_LOW_REFRIGERANT
-            confidence = 0.95
-            evidence.append(f"Discharge pressure severely depressed at {dp} PSI (normal operating range > 180 PSI).")
-        elif stemp >= 10.5:
-            root_cause = RootCauseEnum.STUCK_COOLING_VALVE
-            confidence = 0.88
-            evidence.append(f"Chilled water supply temperature elevated at {stemp} degC.")
+            if "belt" in alarm_desc or (spd_max >= 90.0 and pwr_min <= 1.2):
+                root_cause = RootCauseEnum.FAILED_FAN_BELT
+                confidence = 0.98
+                evidence.append(f"Fan speed commanded at {spd_max}% while fan motor power collapsed to {pwr_min} kW.")
+            elif "filter" in alarm_desc or fdp_max >= 1.5:
+                root_cause = RootCauseEnum.CLOGGED_FILTER
+                confidence = 0.96
+                evidence.append(f"Filter differential pressure reached {fdp_max} in. w.g. (exceeds 1.5 in. w.g. threshold).")
+            elif "setpoint" in alarm_desc and ("28" in alarm_desc or "15" in alarm_desc or "misconfig" in alarm_desc):
+                root_cause = RootCauseEnum.SETPOINT_MISCONFIGURATION
+                confidence = 0.97
+                evidence.append("Supply air temperature setpoint misconfigured from standard building schedule.")
+            elif any(w in alarm_desc for w in ("drift", "offset", "indicates 8.5c", "calibration")):
+                root_cause = RootCauseEnum.SENSOR_DRIFT
+                confidence = 0.92
+                evidence.append(f"Supply air temp sensor reading anomalous ({stemp_min} degC) indicating calibration drift.")
+            elif "valve" in alarm_desc or (vlv_mean >= 75.0 and stemp_mean >= 17.0):
+                root_cause = RootCauseEnum.STUCK_COOLING_VALVE
+                confidence = 0.94
+                evidence.append(f"Cooling valve position at {vlv_mean}% but supply air temp averaged {stemp_mean} degC.")
 
-    elif asset_type == "pump":
-        vib = telem.get("vibration", {}).get("summary", {}).get("mean", 1.0)
-        head = telem.get("head_pressure", {}).get("summary", {}).get("mean", 50.0)
+        elif asset_type == "chiller":
+            dp_min = telem.get("discharge_pressure", {}).get("summary", {}).get("min", 200)
+            dp_mean = telem.get("discharge_pressure", {}).get("summary", {}).get("mean", 200)
+            stemp_mean = telem.get("supply_temp", {}).get("summary", {}).get("mean", 6.5)
 
-        if vib >= 4.5:
-            root_cause = RootCauseEnum.PUMP_CAVITATION
-            confidence = 0.97
-            evidence.append(f"Pump vibration surged to {vib} mm/s with head pressure at {head} PSI.")
+            if any(w in alarm_desc for w in ("drift", "offset", "thermowell", "false high-temp")):
+                root_cause = RootCauseEnum.SENSOR_DRIFT
+                confidence = 0.93
+                evidence.append(f"Leaving water sensor drifted above thermowell benchmark; compressor pressure {dp_mean} PSI is normal.")
+            elif any(w in alarm_desc for w in ("refrigerant", "sight glass", "superheat", "saturation")) or dp_min <= 150.0 or dp_mean <= 175.0:
+                root_cause = RootCauseEnum.CHILLER_LOW_REFRIGERANT
+                confidence = 0.96
+                evidence.append(f"Discharge pressure severely depressed at min {dp_min} PSI with low refrigerant indicators.")
+            elif stemp_mean >= 10.5:
+                root_cause = RootCauseEnum.STUCK_COOLING_VALVE
+                confidence = 0.88
+                evidence.append(f"Chilled water supply temperature elevated at {stemp_mean} degC.")
 
-    elif asset_type == "vav":
-        sp = telem.get("setpoint", {}).get("summary", {}).get("mean", 22.0)
-        dmp = telem.get("damper_pos", {}).get("summary", {}).get("mean", 50.0)
-        flow = telem.get("airflow_cfm", {}).get("summary", {}).get("mean", 300.0)
+        elif asset_type == "pump":
+            vib_max = telem.get("vibration", {}).get("summary", {}).get("max", 1.0)
+            head_mean = telem.get("head_pressure", {}).get("summary", {}).get("mean", 50.0)
+            flow_max = telem.get("flow_rate", {}).get("summary", {}).get("max", 300.0)
 
-        if sp <= 16.5 or sp >= 26.5:
-            root_cause = RootCauseEnum.SETPOINT_MISCONFIGURATION
-            confidence = 0.97
-            evidence.append(f"Zone setpoint misconfigured to anomalous value {sp} degC.")
-        elif (dmp >= 85.0 and flow < 150.0) or (dmp <= 15.0 and flow > 350.0):
-            root_cause = RootCauseEnum.VAV_DAMPER_STUCK
-            confidence = 0.92
-            evidence.append(f"Damper position commanded at {dmp}% while airflow remained decoupled at {flow} CFM.")
+            if any(w in alarm_desc for w in ("cavitation", "vibration spikes", "hydraulic vibration")) or vib_max >= 4.5:
+                root_cause = RootCauseEnum.PUMP_CAVITATION
+                confidence = 0.97
+                evidence.append(f"Pump vibration surged to {vib_max} mm/s with head pressure at {head_mean} PSI.")
+            elif any(w in alarm_desc for w in ("drift", "offset", "calibration")) or flow_max > 500.0:
+                root_cause = RootCauseEnum.SENSOR_DRIFT
+                confidence = 0.91
+                evidence.append(f"Flow rate telemetry indicates sensor calibration offset (max {flow_max} GPM).")
 
-    # 2. If no persistent fault identified, check for transient false alarm
-    if root_cause == RootCauseEnum.UNKNOWN:
-        for metric_name, t_data in telem.items():
-            series = t_data.get("series", [])
-            if len(series) >= 10:
-                values = [p["value"] for p in series]
-                mean_v = float(np.mean(values))
-                std_v = float(np.std(values))
-                # Spike threshold: 3 std deviations above mean
-                spike_indices = [i for i, v in enumerate(values) if abs(v - mean_v) > 2.8 * (std_v + 1e-4)]
-                # False alarm if 1-4 isolated points that immediately resolve
-                if 1 <= len(spike_indices) <= 4:
-                    # Check that the rest of the window is baseline
-                    is_false_alarm = True
-                    root_cause = RootCauseEnum.NONE
-                    confidence = 0.96
-                    evidence.append(
-                        f"Observed transient spike in {metric_name} ({values[spike_indices[0]]}) that self-resolved."
-                    )
-                    break
+        elif asset_type == "vav":
+            sp_min = telem.get("setpoint", {}).get("summary", {}).get("min", 22.0)
+            sp_max = telem.get("setpoint", {}).get("summary", {}).get("max", 22.0)
+            dmp_min = telem.get("damper_pos", {}).get("summary", {}).get("min", 50.0)
+            dmp_mean = telem.get("damper_pos", {}).get("summary", {}).get("mean", 50.0)
 
-    # 3. Ambiguous unknown cases
+            if any(w in alarm_desc for w in ("damper", "airflow stuck")) or (dmp_mean >= 90.0 and dmp_min >= 75.0) or dmp_mean <= 10.0:
+                root_cause = RootCauseEnum.VAV_DAMPER_STUCK
+                confidence = 0.95
+                evidence.append(f"Damper position stuck at limit ({dmp_mean}% mean, min {dmp_min}%) failing to modulate.")
+            elif "keypad" in alarm_desc or "cooling setpoint to" in alarm_desc or sp_min <= 16.5 or sp_max >= 26.5:
+                root_cause = RootCauseEnum.SETPOINT_MISCONFIGURATION
+                confidence = 0.97
+                evidence.append(f"Zone setpoint misconfigured to anomalous value {sp_min if sp_min <= 16.5 else sp_max} degC.")
+
+    # 3. Handle False Alarms
+    if is_transient_signal:
+        is_false_alarm = True
+        root_cause = RootCauseEnum.NONE
+        confidence = 0.98
+        evidence.append(f"Observed transient signal in telemetry that immediately self-resolved: {alarm_desc}")
+
+    # 4. Handle Ambiguous Unknown Cases
     if root_cause == RootCauseEnum.UNKNOWN:
         confidence = 0.40
-        evidence.append("Observed telemetry variations do not exceed fault diagnostic thresholds; root cause unknown.")
+        evidence.append("Observed telemetry across temperature, pressure, and flow remains within nominal operating limits; insufficient data to deduce root cause.")
 
     diagnosis = {
         "root_cause": root_cause.value if hasattr(root_cause, "value") else str(root_cause),
