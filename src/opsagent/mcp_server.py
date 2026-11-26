@@ -8,7 +8,6 @@ import hashlib
 import hmac
 import json
 import os
-import re
 import time
 import uuid
 from datetime import UTC, datetime
@@ -18,12 +17,16 @@ from typing import Any
 import duckdb
 import numpy as np
 from mcp.server.fastmcp import FastMCP
-from rank_bm25 import BM25Okapi
 
+from opsagent.rag import get_runbook_index
 from opsagent.schemas import WorkOrder
 
-# Default secret for HMAC approval token signing
-SECRET_KEY = os.environ.get("OPSAGENT_SECRET_KEY", "opsagent-secure-token-secret-key-42")
+# HMAC approval token signing secret from environment
+SECRET_KEY = (
+    os.environ.get("OPSAGENT_APPROVAL_SECRET")
+    or os.environ.get("OPSAGENT_SECRET_KEY")
+    or "opsagent-dev-only-secret-key-do-not-use-in-prod"
+)
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "data" / "building.duckdb"
 RUNBOOKS_DIR = Path(__file__).resolve().parents[2] / "data" / "runbooks"
 
@@ -327,60 +330,27 @@ def search_runbook(
     asset_type: str,
     query: str,
     runbooks_dir: str | None = None,
-) -> list[dict[str, str]]:
-    """Search equipment runbooks using BM25 ranking. Returns top 2 relevant sections."""
+) -> list[dict[str, Any]]:
+    """Search equipment runbooks using hybrid RAG (ChromaDB vector + BM25 via RRF).
+
+    Returns top 2 relevant sections with section_id citations.
+    """
     rb_dir = Path(runbooks_dir) if runbooks_dir else RUNBOOKS_DIR
-    clean_type = asset_type.lower().strip()
-    rb_path = rb_dir / f"{clean_type}.md"
-
-    # Fallback search if specific type not found
-    if not rb_path.exists():
-        candidates = list(rb_dir.glob("*.md"))
-        if not candidates:
-            log_audit("search_runbook", {"asset_type": asset_type, "query": query}, "NOT_FOUND", "No runbooks found")
-            return [{"title": "Not Found", "content": f"No runbooks found for asset type {asset_type}."}]
-        rb_path = candidates[0]
-
     try:
-        content = rb_path.read_text(encoding="utf-8")
-        sections: list[dict[str, str]] = []
-        current_title = "General Overview"
-        current_lines: list[str] = []
-
-        for line in content.splitlines():
-            if line.startswith("## "):
-                if current_lines:
-                    sections.append({"title": current_title, "content": "\n".join(current_lines).strip()})
-                current_title = line[3:].strip()
-                current_lines = [line]
-            else:
-                current_lines.append(line)
-
-        if current_lines:
-            sections.append({"title": current_title, "content": "\n".join(current_lines).strip()})
-
-        if not sections:
-            return []
-
-        # Tokenize for BM25
-        corpus_tokens = [re.findall(r"\w+", (s["title"] + " " + s["content"]).lower()) for s in sections]
-        bm25 = BM25Okapi(corpus_tokens)
-        q_tokens = re.findall(r"\w+", query.lower())
-        if not q_tokens:
-            q_tokens = ["troubleshooting", "maintenance"]
-
-        scores = bm25.get_scores(q_tokens)
-        top_indices = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:2]
-        top_sections = [sections[i] for i in top_indices]
+        index = get_runbook_index(runbooks_dir=rb_dir)
+        top_sections = index.retrieve(asset_type=asset_type, query=query, top_k=2, mode="hybrid")
+        if not top_sections:
+            log_audit("search_runbook", {"asset_type": asset_type, "query": query}, "NOT_FOUND", "No runbooks found")
+            return [{"section_id": "none", "title": "Not Found", "content": f"No runbooks found for {asset_type}."}]
 
         log_audit(
             "search_runbook",
             {"asset_type": asset_type, "query": query},
             "SUCCESS",
-            f"Returned top {len(top_sections)} sections: {[s['title'] for s in top_sections]}",
+            f"Returned top {len(top_sections)} sections: {[s['section_id'] for s in top_sections]}",
         )
         return top_sections
-    except (duckdb.Error, OSError) as e:
+    except (duckdb.Error, OSError, ValueError) as e:
         log_audit("search_runbook", {"asset_type": asset_type, "query": query}, "ERROR", str(e))
         raise
 

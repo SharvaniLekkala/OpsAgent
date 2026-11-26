@@ -4,6 +4,7 @@ paths:
   db_path: "data/building.duckdb"
   checkpoint_db: "checkpoints/opsagent.sqlite"
   runbooks_dir: "data/runbooks"
+  chroma_dir: "data/chroma_db"
   ground_truth_file: "evals/ground_truth.json"
   scenarios_file: "evals/scenarios.yaml"
   results_dir: "results"
@@ -15,11 +16,11 @@ simulation:
 
 agent:
   max_investigation_steps: 8
-  default_provider: "local" # "local" (rule/deterministic mock for eval or ollama) or "openai"
+  diagnosis_mode: "hybrid" # "rules" | "hybrid"
+  default_provider: "mock" # "mock" | "ollama" | "openai"
   model: "qwen2.5:7b-instruct"
   temperature: 0.1
   timeout_seconds: 30
 
 approval:
-  token_validity_seconds: 300
-  secret_salt: "opsagent-approval-secret-salt"
+  token_validity_seconds: 7200

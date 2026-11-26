@@ -75,6 +75,30 @@ class Diagnosis(BaseModel):
         default=False,
         description="True if the alarm was a self-resolving spike or transient sensor noise.",
     )
+    source: str = Field(
+        default="rules",
+        description="Diagnosis provenance: 'llm', 'rules', or 'rules_fallback'.",
+    )
+    fallback_reason: str | None = Field(
+        default=None,
+        description="Reason for falling back to deterministic rules if hybrid LLM failed.",
+    )
+
+
+class WorkOrderDraftLLM(BaseModel):
+    """Structured work order draft returned by LLM."""
+
+    title: str = Field(..., description="Concise summary title of the maintenance work.")
+    summary: str = Field(..., description="Short technical summary of fault and impact.")
+    priority: PriorityEnum = Field(..., description="Priority level P1-P4.")
+    steps: list[str] = Field(
+        default_factory=list,
+        description="Step-by-step remediation procedures grounded in runbooks.",
+    )
+    cited_sections: list[str] = Field(
+        default_factory=list,
+        description="Runbook section IDs cited (e.g. 'ahu#section-2').",
+    )
 
 
 class WorkOrder(BaseModel):
@@ -86,6 +110,10 @@ class WorkOrder(BaseModel):
     )
     asset_id: str = Field(..., description="Target asset identifier.")
     title: str = Field(..., description="Concise summary title of the maintenance work.")
+    summary: str = Field(
+        default="",
+        description="Technical summary of the fault and remediation plan.",
+    )
     priority: PriorityEnum = Field(..., description="Priority level P1-P4.")
     root_cause: str = Field(..., description="Diagnosed root cause requiring remediation.")
     steps: list[str] = Field(
@@ -95,6 +123,10 @@ class WorkOrder(BaseModel):
     evidence: list[str] = Field(
         default_factory=list,
         description="Citations and evidence supporting the work order.",
+    )
+    cited_sections: list[str] = Field(
+        default_factory=list,
+        description="Runbook section IDs cited as sources.",
     )
     approval_token: str | None = Field(
         default=None,

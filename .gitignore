@@ -5,6 +5,7 @@
 checkpoints/
 data/*.duckdb
 data/*.duckdb.wal
+data/chroma_db/
 results/*.png
 results/*.csv
 results/*.json
