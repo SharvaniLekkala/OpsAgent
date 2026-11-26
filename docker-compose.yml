@@ -1,0 +1,51 @@
+services:
+
+  # ── FastAPI + LangGraph agent ────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      OPSAGENT_LLM_PROVIDER: ${OPSAGENT_LLM_PROVIDER:-mock}
+      OPSAGENT_API_KEY: ${OPSAGENT_API_KEY:-opsagent-dev-api-key}
+      OPSAGENT_APPROVAL_SECRET: ${OPSAGENT_APPROVAL_SECRET:-change-me-in-prod}
+      OPSAGENT_DB_PATH: /app/data/building.duckdb
+      OPSAGENT_CHECKPOINT_DB: /app/checkpoints/agent.sqlite
+      OPSAGENT_CHROMA_DIR: /app/data/chroma_db
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./checkpoints:/app/checkpoints
+      - ./data/runbooks:/app/data/runbooks
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # ── React + nginx frontend ───────────────────────────────────
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # ── Ollama (pull with: docker compose --profile ollama up) ───
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+volumes:
+  ollama_data:
