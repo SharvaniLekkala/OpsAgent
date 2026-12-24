@@ -18,17 +18,30 @@ import duckdb
 import numpy as np
 from mcp.server.fastmcp import FastMCP
 
+from opsagent.privacy import sanitize_for_log
 from opsagent.rag import get_runbook_index
 from opsagent.schemas import WorkOrder
+from opsagent.security import validate_asset_id
 
-# HMAC approval token signing secret from environment
-SECRET_KEY = (
-    os.environ.get("OPSAGENT_APPROVAL_SECRET")
-    or os.environ.get("OPSAGENT_SECRET_KEY")
-    or "opsagent-dev-only-secret-key-do-not-use-in-prod"
-)
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "data" / "building.duckdb"
 RUNBOOKS_DIR = Path(__file__).resolve().parents[2] / "data" / "runbooks"
+
+
+def _get_secret_key() -> str:
+    """Resolve HMAC approval secret dynamically from environment."""
+    secret = (
+        os.environ.get("OPSAGENT_APPROVAL_SECRET")
+        or os.environ.get("OPSAGENT_SECRET_KEY")
+    )
+    if secret:
+        return secret
+    if os.environ.get("OPSAGENT_REQUIRE_SECRET", "").lower() in ("1", "true", "yes"):
+        raise RuntimeError("OPSAGENT_APPROVAL_SECRET must be set when OPSAGENT_REQUIRE_SECRET=true")
+    return "opsagent-dev-only-secret-key-do-not-use-in-prod"
+
+
+# Backward-compatible attribute for callers importing SECRET_KEY directly
+SECRET_KEY = _get_secret_key()
 
 
 def get_db_path() -> Path:
@@ -43,7 +56,7 @@ def generate_approval_token(asset_id: str, root_cause: str, priority: str) -> st
     """Generate a cryptographic approval token signed by human-in-the-loop gate."""
     timestamp = str(int(time.time()))
     payload = f"{asset_id}:{root_cause}:{priority}:{timestamp}"
-    signature = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    signature = hmac.new(_get_secret_key().encode(), payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}:{signature}"
 
 
@@ -65,12 +78,14 @@ def verify_approval_token(
         return False
     try:
         ts = int(tok_time)
-        if abs(time.time() - ts) > max_age_seconds:
+        now = time.time()
+        # Reject expired tokens AND future-dated tokens (clock skew tolerance 60s)
+        if ts > now + 60 or (now - ts) > max_age_seconds:
             return False
     except ValueError:
         return False
     expected_payload = f"{tok_asset}:{tok_cause}:{tok_prio}:{tok_time}"
-    expected_sig = hmac.new(SECRET_KEY.encode(), expected_payload.encode(), hashlib.sha256).hexdigest()
+    expected_sig = hmac.new(_get_secret_key().encode(), expected_payload.encode(), hashlib.sha256).hexdigest()
     return hmac.compare_digest(tok_sig, expected_sig)
 
 
@@ -82,19 +97,21 @@ def log_audit(
     actor: str = "OpsAgent",
     db_path: Path | None = None,
 ) -> None:
-    """Append a tool invocation record to the audit_log table in DuckDB."""
+    """Append a PII-sanitized tool invocation record to the audit_log table in DuckDB."""
     target_db = db_path or get_db_path()
     try:
         conn = duckdb.connect(str(target_db), read_only=False)
         log_id = f"LOG-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6].upper()}"
         ts = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
-        args_str = json.dumps(arguments, default=str)
+        safe_args = sanitize_for_log(arguments)
+        safe_summary = sanitize_for_log(str(result_summary))
+        args_str = json.dumps(safe_args, default=str)
         conn.execute(
             """
             INSERT INTO audit_log (log_id, timestamp, caller, tool_name, args_json, status, result_summary)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            [log_id, ts, actor, tool_name, args_str, status, result_summary[:500]],
+            [log_id, ts, actor, tool_name, args_str, status, safe_summary[:500]],
         )
         conn.close()
     except (duckdb.Error, OSError) as e:
@@ -378,7 +395,7 @@ def create_work_order(
     else:
         raise TypeError("Invalid work order format, expected WorkOrder or dict")
 
-    asset_id = str(wo_data.get("asset_id", ""))
+    asset_id = validate_asset_id(str(wo_data.get("asset_id", "")))
 
     raw_cause = wo_data.get("root_cause", "")
     root_cause = raw_cause.value if hasattr(raw_cause, "value") else str(raw_cause)

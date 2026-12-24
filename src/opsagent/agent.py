@@ -30,7 +30,9 @@ from opsagent.mcp_server import (
     query_telemetry,
     search_runbook,
 )
+from opsagent.privacy import scan_and_mask_pii
 from opsagent.schemas import Diagnosis, PriorityEnum, RootCauseEnum, WorkOrder, WorkOrderDraftLLM
+from opsagent.security import detect_prompt_injection, neutralize_untrusted_text
 
 logger = logging.getLogger("opsagent.agent")
 
@@ -354,15 +356,39 @@ def node_diagnose(state: AgentState, llm_client: BaseLLMClient | None = None) ->
         m: {"count": v.get("count", 0), "summary": v.get("summary", {})}
         for m, v in telem.items()
     }
-    compact_rb = [
-        {"section_id": r.get("section_id"), "title": r.get("title"), "content": r.get("content", "")[:400]}
-        for r in state.get("runbook_sections", [])
-    ]
+    raw_alarm_desc = state.get("alarm_info", {}).get("description", "")
+    # Screen untrusted alarm input for prompt-injection attempts
+    inj_input = detect_prompt_injection(raw_alarm_desc, source="alarm_description")
+    if inj_input.is_suspicious:
+        logger.warning("Prompt-injection pattern detected in alarm_description (rules=%s)", inj_input.matched_rules)
+
+    # Mask PII before sending to external cloud providers (or when policy always masks)
+    mask_external_only = os.environ.get("PII_MASK_EXTERNAL_ONLY", "true").lower() in ("1", "true", "yes")
+    is_external = client.provider in ("openai", "gemini")
+    alarm_desc_for_llm = neutralize_untrusted_text(raw_alarm_desc)
+    if is_external or not mask_external_only:
+        pii_res = scan_and_mask_pii(alarm_desc_for_llm)
+        alarm_desc_for_llm = pii_res.text
+
+    compact_rb = []
+    for r in state.get("runbook_sections", []):
+        rb_content = neutralize_untrusted_text(r.get("content", "")[:400])
+        inj_rb = detect_prompt_injection(r.get("content", ""), source="retrieved_runbook")
+        if inj_rb.is_suspicious:
+            logger.warning(
+                "Indirect prompt-injection pattern detected in runbook %s (rules=%s)",
+                r.get("section_id"),
+                inj_rb.matched_rules,
+            )
+        if is_external or not mask_external_only:
+            rb_content = scan_and_mask_pii(rb_content).text
+        compact_rb.append({"section_id": r.get("section_id"), "title": r.get("title"), "content": rb_content})
+
     context_payload = {
         "alarm_id": state.get("alarm_id"),
         "asset_id": state.get("asset_id"),
         "asset_type": asset_type,
-        "alarm_description": state.get("alarm_info", {}).get("description", ""),
+        "alarm_description": alarm_desc_for_llm,
         "telemetry_summary": compact_telem,
         "runbook_sections": compact_rb,
     }
@@ -576,6 +602,7 @@ def node_human_approval(state: AgentState) -> dict[str, Any]:
         return {"final_status": "error_no_work_order"}
 
     status = state.get("approval_status")
+    human_input: Any = None
     if status is None or status == "pending":
         # Pause graph execution and request human review
         human_input = interrupt(
