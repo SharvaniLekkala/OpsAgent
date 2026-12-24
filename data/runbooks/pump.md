@@ -20,3 +20,14 @@
   1. Zero and span calibrated pressure transmitter.
   2. Replace damaged sensing diaphragm if zero shift exceeds 5% of full scale.
   3. Priority: P3.
+
+## Section 3: Mechanical Seal, Isolation & Preventive Maintenance (pm_isolation)
+- **Symptoms**: Weeping around mechanical shaft seal, elevated bearing housing temperature (> 65°C), or scheduled quarterly inspection before peak cooling season.
+- **Verification Steps**:
+  1. Verify pump motor amperage stays within nameplate FLA under normal differential head.
+  2. Inspect seal flush line, coupling alignment, and vibration baseline (< 2.5 mm/s RMS).
+- **Resolution Procedure**:
+  1. Transfer flow to standby lag pump and perform electrical lockout/tagout plus suction/discharge isolation.
+  2. Drain casing safely, replace worn mechanical seal or coupling elastomers, and vent air prior to restart.
+  3. Log post-maintenance vibration and pressure baselines in the CMMS work order history.
+  4. Priority: P3.

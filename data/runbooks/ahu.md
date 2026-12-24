@@ -32,3 +32,24 @@
   2. Replace complete filter bank with MERV-13 rated pleats.
   3. Reset filter run hours counter in maintenance portal.
   4. Priority: P3.
+
+## Section 4: Supply Air Temperature Sensor Drift (sensor_drift)
+- **Symptoms**: Supply air temperature sensor reports unrealistic offset (e.g., > 2.5°C divergence from calibrated hand-held probe or mixed/coil conditions) while coil valve, fan speed, and return air remain steady.
+- **Verification Steps**:
+  1. Compare BAS supply duct averaging sensor against a NIST-calibrated inline reference thermometer.
+  2. Measure thermistor loop resistance (10k Type II/III or PT1000) and verify shielded cable termination.
+- **Resolution Procedure**:
+  1. Apply software offset calibration in BAS only if drift is stable and < 2.0°C.
+  2. Replace drifting duct temperature probe if offset exceeds 2.5°C or exhibits erratic jumps.
+  3. Confirm control loop re-stabilizes within +/- 0.5°C of setpoint before closing work order.
+  4. Priority: P3.
+
+## Section 5: Setpoint Misconfiguration (setpoint_misconfiguration)
+- **Symptoms**: Supply air temperature setpoint deviates from the standard occupied schedule (12.5°C–14.0°C), such as an operator override left at 28°C or 8°C, or inverted economizer/cooling reset curve.
+- **Verification Steps**:
+  1. Audit recent BAS schedule overrides, temporary operator commands, and OAT reset table parameters.
+  2. Confirm no physical actuator or fan fault is present while unit tracks the incorrect setpoint.
+- **Resolution Procedure**:
+  1. Restore standard occupied supply air temperature setpoint (13.0°C) and clear expired manual overrides.
+  2. Restrict override write privileges to Manager/Administrator roles and re-enable automatic reset schedule.
+  3. Priority: P4.

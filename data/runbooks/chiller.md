@@ -21,3 +21,14 @@
   1. Recalibrate thermistor offset in building automation system.
   2. If sensor drift exceeds 3°C, replace immersion temperature well sensor.
   3. Priority: P3.
+
+## Section 3: High-Pressure Safety Lockout & Escalation (escalation_lockout)
+- **Symptoms**: Chiller trips offline on repeated high head pressure, oil pressure differential fault, or ambiguous multi-sensor failure where root cause cannot be isolated from telemetry alone.
+- **Verification Steps**:
+  1. Confirm condenser water pump flow, cooling tower fan staging, and approach temperature.
+  2. Review alarm sequence log for oil temperature/pressure excursions or flow-switch chatter.
+- **Resolution Procedure**:
+  1. Do NOT repeatedly reset safety lockouts remotely; escalate immediately to onsite plant engineer.
+  2. Document all active fault codes and request human-approved P1 emergency inspection if plant redundancy is lost.
+  3. Verify condenser tubes and strainers before authorizing supervised restart.
+  4. Priority: P1 (safety escalation — requires onsite verification).

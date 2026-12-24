@@ -20,3 +20,14 @@
   1. Revert zone cooling setpoint to building standard (22.5°C / 72.5°F) with 1.5°C deadband.
   2. Lock keypad or restrict local wall sensor adjustability limits.
   3. Priority: P4.
+
+## Section 3: Zone Sensor Drift & Simultaneous Reheat Conflict (sensor_drift)
+- **Symptoms**: Wall thermostat drifts > 2.0°C from actual zone air temperature, or conflicting cooling/heating deadband causes simultaneous reheat valve opening and high primary cooling airflow.
+- **Verification Steps**:
+  1. Measure true occupied zone temperature at thermostat height using a calibrated reference meter.
+  2. Inspect hot-water reheat valve command, discharge air temp, and cooling/heating deadband margin (>= 1.5°C).
+- **Resolution Procedure**:
+  1. Recalibrate thermostat offset or replace failing wall temperature sensor module.
+  2. Enforce minimum deadband separation between cooling and heating setpoints in the DDC controller.
+  3. Verify zero simultaneous heating and cooling for 30 minutes under steady occupancy.
+  4. Priority: P3.
