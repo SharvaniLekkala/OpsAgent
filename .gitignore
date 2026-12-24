@@ -9,6 +9,8 @@ data/chroma_db/
 results/*.png
 results/*.csv
 results/*.json
+!results/benchmarks/**/
+!results/experiments/**/
 __pycache__/
 *.pyc
 .pytest_cache/

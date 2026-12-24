@@ -2,19 +2,21 @@ name: CI
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "feat/opsagent-2.0"]
   pull_request:
     branches: ["main"]
 
 jobs:
-  # ── Python: lint + test ──────────────────────────────────────
+  # ── Python: lint + unit/integration/security tests + offline eval ───
   python:
-    name: Python tests
+    name: Python tests & eval
     runs-on: ubuntu-latest
     env:
+      LLM_PROVIDER: mock
       OPSAGENT_LLM_PROVIDER: mock
       OPSAGENT_APPROVAL_SECRET: ci-test-secret
       OPSAGENT_API_KEY: ci-test-key
+      PII_POLICY: mask
       PYTHONPATH: src
 
     steps:
@@ -34,11 +36,14 @@ jobs:
       - name: Lint (ruff)
         run: ruff check src/ tests/ evals/
 
-      - name: Run tests
+      - name: Run unit, integration, LLM mock, security, and observability tests
         run: pytest tests/ -v --tb=short
 
-      - name: Smoke eval (hybrid mode)
+      - name: Smoke eval (hybrid mode, offline MockLLM)
         run: python evals/run_evals.py --smoke --mode hybrid -k 1
+
+      - name: Eval dataset & framework check (offline)
+        run: pytest tests/test_eval_framework.py -v
 
   # ── Frontend: type-check + build ────────────────────────────
   frontend:

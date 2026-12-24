@@ -13,7 +13,8 @@ langchain>=0.3.0
 langchain-core>=0.3.0
 langchain-mcp-adapters>=0.1.0
 
-# LLM clients (optional at runtime — MockLLM used in CI)
+# LLM clients (HTTP-based Ollama/OpenAI/Gemini work without extra SDKs; optional LangChain clients)
+httpx>=0.27.0
 openai>=1.40.0
 langchain-openai>=0.2.0
 langchain-ollama>=0.2.0
@@ -26,7 +27,6 @@ sentence-transformers>=3.0.0
 # FastAPI service
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
-httpx>=0.27.0
 python-dotenv>=1.0.0
 sse-starlette>=2.1.0
 
@@ -43,3 +43,8 @@ matplotlib>=3.8.0
 pytest>=8.0.0
 pytest-asyncio>=0.23.0
 ruff>=0.5.0
+
+# Optional enterprise extensions (install separately as needed):
+#   pip install ragas deepeval              # Model-graded RAG/LLM evaluation
+#   pip install presidio-analyzer presidio-anonymizer  # Presidio NER PII backend
+#   pip install prometheus-client           # Optional Prometheus client helpers

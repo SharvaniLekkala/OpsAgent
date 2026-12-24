@@ -9,20 +9,26 @@ services:
       - path: .env
         required: false
     environment:
-      OPSAGENT_LLM_PROVIDER: ${OPSAGENT_LLM_PROVIDER:-mock}
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OPSAGENT_LLM_PROVIDER: ${OPSAGENT_LLM_PROVIDER:-ollama}
       OPSAGENT_API_KEY: ${OPSAGENT_API_KEY:-opsagent-dev-api-key}
       OPSAGENT_APPROVAL_SECRET: ${OPSAGENT_APPROVAL_SECRET:-change-me-in-prod}
       OPSAGENT_DB_PATH: /app/data/building.duckdb
       OPSAGENT_CHECKPOINT_DB: /app/checkpoints/agent.sqlite
       OPSAGENT_CHROMA_DIR: /app/data/chroma_db
+      PII_POLICY: ${PII_POLICY:-mask}
+      PII_MASK_EXTERNAL_ONLY: ${PII_MASK_EXTERNAL_ONLY:-true}
     ports:
       - "8000:8000"
     volumes:
       - ./data:/app/data
       - ./checkpoints:/app/checkpoints
       - ./data/runbooks:/app/data/runbooks
+      - ./results:/app/results
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/v1/health/ready')"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -38,7 +44,7 @@ services:
       api:
         condition: service_healthy
 
-  # ── Ollama (pull with: docker compose --profile ollama up) ───
+  # ── Ollama local LLM (start with: docker compose --profile ollama up) ───
   ollama:
     image: ollama/ollama:latest
     profiles: ["ollama"]
@@ -46,6 +52,18 @@ services:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
+
+  # ── Optional Prometheus scraper (docker compose --profile monitoring up) ───
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: ["monitoring"]
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./configs/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      api:
+        condition: service_healthy
 
 volumes:
   ollama_data:
