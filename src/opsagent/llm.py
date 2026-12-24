@@ -1,22 +1,130 @@
-"""Configurable LLM client supporting Ollama, OpenAI, and deterministic MockLLM.
+"""Unified multi-provider LLM client for OpsAgent 2.0.
 
-Selected via OPSAGENT_LLM_PROVIDER (mock | ollama | openai) and OPSAGENT_MODEL.
-Tracks token usage per call for reliability & cost evaluation.
+Supports:
+- ollama (default local provider via HTTP /api/chat)
+- openai (optional OpenAI / OpenAI-compatible HTTP API)
+- gemini (optional Google Gemini REST API — no mandatory extra SDK)
+- mock   (deterministic offline client for CI and reproducible tests)
+
+Environment configuration (new vars take precedence over legacy OPSAGENT_* vars):
+  LLM_PROVIDER=ollama|openai|gemini|mock   (legacy: OPSAGENT_LLM_PROVIDER)
+  OLLAMA_MODEL=qwen2.5:3b                  (legacy: OPSAGENT_MODEL)
+  OLLAMA_BASE_URL=http://localhost:11434   (legacy: OPSAGENT_OLLAMA_BASE_URL)
+  GEMINI_API_KEY=
+  GEMINI_MODEL=gemini-2.0-flash
+  OPENAI_API_KEY=
+  OPENAI_MODEL=gpt-4o-mini                 (legacy: OPSAGENT_MODEL)
+  OPENAI_BASE_URL=https://api.openai.com/v1
+  LLM_TIMEOUT_SECONDS=30
+  LLM_MAX_RETRIES=2
 """
 
+from __future__ import annotations
+
 import json
+import logging
 import os
+import random
 import re
+import time
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
+logger = logging.getLogger("opsagent.llm")
+
+# Known per-1M-token pricing (USD): (input_per_1m, output_per_1m).
+# Only models with reliable published rates appear here; unknown models return None.
+MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
+    "gpt-4o-mini": (0.15, 0.60),
+    "gpt-4o": (2.50, 10.00),
+    "gemini-2.0-flash": (0.10, 0.40),
+    "gemini-1.5-flash": (0.075, 0.30),
+    "gemini-1.5-pro": (1.25, 5.00),
+}
+
+_RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+_QUOTA_MARKERS = ("insufficient_quota", "quota exceeded", "billing", "exceeded your current quota")
+
+
+class LLMError(RuntimeError):
+    """Base exception for LLM provider failures."""
+
+    def __init__(self, message: str, provider: str = "unknown", model: str = "unknown") -> None:
+        super().__init__(message)
+        self.provider = provider
+        self.model = model
+
+
+class LLMConfigurationError(LLMError, ValueError):
+    """Raised when required provider configuration (such as API key) is missing."""
+
+
+class LLMTimeoutError(LLMError):
+    """Raised when a provider request times out."""
+
+
+class LLMRateLimitError(LLMError):
+    """Raised when a provider returns HTTP 429 after retries are exhausted."""
+
+
+class LLMQuotaExhaustedError(LLMError):
+    """Raised when an API account or key has exhausted its quota."""
+
+
+class LLMProviderUnavailableError(LLMError):
+    """Raised when a provider endpoint cannot be reached or returns 5xx errors."""
+
+
+def estimate_cost_usd(
+    provider: str,
+    model: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+) -> float | None:
+    """Estimate USD cost only when reliable usage counts and pricing are known."""
+    if provider in ("ollama", "mock"):
+        return 0.0
+    if prompt_tokens <= 0 and completion_tokens <= 0:
+        return None
+    pricing = MODEL_PRICING_PER_1M.get(model.lower().strip())
+    if pricing is None:
+        return None
+    in_rate, out_rate = pricing
+    cost = (prompt_tokens / 1_000_000.0) * in_rate + (completion_tokens / 1_000_000.0) * out_rate
+    return round(cost, 8)
+
+
+def _sanitize_error_text(text: str) -> str:
+    """Strip anything that looks like an API key or bearer token from error text."""
+    cleaned = re.sub(r"Bearer\s+[A-Za-z0-9\-_\.]+", "Bearer [REDACTED]", text)
+    cleaned = re.sub(r"AIza[A-Za-z0-9\-_]{20,}", "[REDACTED_KEY]", cleaned)
+    cleaned = re.sub(r"sk-[A-Za-z0-9\-_]{16,}", "[REDACTED_KEY]", cleaned)
+    cleaned = re.sub(r"([?&]key=)[^&\s]+", r"\1[REDACTED]", cleaned)
+    return cleaned[:300]
+
+
+def _is_quota_error(status_code: int, body_text: str) -> bool:
+    if status_code not in (402, 429):
+        return False
+    low = body_text.lower()
+    return status_code == 402 or any(marker in low for marker in _QUOTA_MARKERS)
+
+
+def _env_first(*names: str, default: str = "") -> str:
+    """Return first non-empty environment variable value among names."""
+    for name in names:
+        val = os.environ.get(name)
+        if val is not None and val.strip() != "":
+            return val.strip()
+    return default
+
 
 @dataclass
 class LLMResponse:
-    """Standardized response with token accounting."""
+    """Standardized response with token, latency, and cost accounting."""
 
     content: str
     prompt_tokens: int = 0
@@ -24,17 +132,152 @@ class LLMResponse:
     total_tokens: int = 0
     provider: str = "mock"
     model: str = "mock-opsagent-v1"
+    latency_ms: float = 0.0
+    estimated_cost_usd: float | None = None
+    attempts: int = 1
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class BaseLLMClient(ABC):
-    """Abstract base client for structured JSON generation."""
+    """Abstract base client for structured JSON generation across LLM providers."""
 
     provider: str
     model: str
+    timeout: float = 30.0
+    max_retries: int = 2
+    base_backoff_s: float = 0.5
 
     @abstractmethod
     def generate_json(self, system_prompt: str, user_prompt: str, temperature: float = 0.1) -> LLMResponse:
         """Generate a JSON string response from system and user prompts."""
+
+    def health_check(self) -> dict[str, Any]:
+        """Return non-secret availability info for this provider."""
+        return {"provider": self.provider, "model": self.model, "configured": True, "reachable": None}
+
+    def _log_call(self, resp: LLMResponse | None, latency_ms: float, attempts: int, status: str, error: str | None = None) -> None:
+        """Log call metrics without ever recording API keys or prompt contents."""
+        payload: dict[str, Any] = {
+            "event": "llm_call",
+            "provider": self.provider,
+            "model": self.model,
+            "status": status,
+            "latency_ms": round(latency_ms, 2),
+            "attempts": attempts,
+            "prompt_tokens": resp.prompt_tokens if resp else 0,
+            "completion_tokens": resp.completion_tokens if resp else 0,
+            "total_tokens": resp.total_tokens if resp else 0,
+            "estimated_cost_usd": resp.estimated_cost_usd if resp else None,
+        }
+        if error:
+            payload["error"] = _sanitize_error_text(error)
+        if status == "ok":
+            logger.info("LLM call succeeded %s", json.dumps(payload))
+        else:
+            logger.warning("LLM call failed %s", json.dumps(payload))
+
+    def _post_with_retry(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        headers: dict[str, str] | None = None,
+        params: dict[str, str] | None = None,
+    ) -> tuple[dict[str, Any], float, int]:
+        """POST JSON with timeout, exponential backoff retry, and safe error classification."""
+        t0 = time.perf_counter()
+        last_exc: Exception | None = None
+        max_attempts = max(1, self.max_retries + 1)
+        timeout_cfg = httpx.Timeout(self.timeout, connect=min(10.0, self.timeout))
+
+        with httpx.Client(timeout=timeout_cfg) as client:
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    resp = client.post(url, headers=headers, params=params, json=payload)
+                    if resp.status_code < 400:
+                        latency_ms = (time.perf_counter() - t0) * 1000.0
+                        return resp.json(), latency_ms, attempt
+
+                    body = _sanitize_error_text(resp.text)
+                    if _is_quota_error(resp.status_code, body):
+                        latency_ms = (time.perf_counter() - t0) * 1000.0
+                        self._log_call(None, latency_ms, attempt, "quota_exhausted", f"HTTP {resp.status_code}: {body}")
+                        raise LLMQuotaExhaustedError(
+                            f"{self.provider} quota exhausted (HTTP {resp.status_code})",
+                            provider=self.provider,
+                            model=self.model,
+                        )
+
+                    if resp.status_code in _RETRYABLE_STATUS_CODES:
+                        if attempt < max_attempts:
+                            retry_after = resp.headers.get("Retry-After")
+                            delay = self._compute_backoff(attempt, retry_after)
+                            time.sleep(delay)
+                            continue
+                        latency_ms = (time.perf_counter() - t0) * 1000.0
+                        if resp.status_code == 429:
+                            self._log_call(None, latency_ms, attempt, "rate_limited", f"HTTP 429: {body}")
+                            raise LLMRateLimitError(
+                                f"{self.provider} rate limit exceeded after {attempt} attempts",
+                                provider=self.provider,
+                                model=self.model,
+                            )
+                        self._log_call(None, latency_ms, attempt, "unavailable", f"HTTP {resp.status_code}: {body}")
+                        raise LLMProviderUnavailableError(
+                            f"{self.provider} returned HTTP {resp.status_code} after {attempt} attempts",
+                            provider=self.provider,
+                            model=self.model,
+                        )
+
+                    # Non-retryable 4xx client error
+                    latency_ms = (time.perf_counter() - t0) * 1000.0
+                    self._log_call(None, latency_ms, attempt, "error", f"HTTP {resp.status_code}: {body}")
+                    raise LLMError(
+                        f"{self.provider} request failed with HTTP {resp.status_code}: {body}",
+                        provider=self.provider,
+                        model=self.model,
+                    )
+
+                except httpx.TimeoutException as exc:
+                    last_exc = exc
+                    if attempt < max_attempts:
+                        time.sleep(self._compute_backoff(attempt))
+                        continue
+                    latency_ms = (time.perf_counter() - t0) * 1000.0
+                    self._log_call(None, latency_ms, attempt, "timeout", str(exc))
+                    raise LLMTimeoutError(
+                        f"{self.provider} request timed out after {self.timeout}s ({attempt} attempts)",
+                        provider=self.provider,
+                        model=self.model,
+                    ) from exc
+
+                except (httpx.ConnectError, httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+                    last_exc = exc
+                    if attempt < max_attempts:
+                        time.sleep(self._compute_backoff(attempt))
+                        continue
+                    latency_ms = (time.perf_counter() - t0) * 1000.0
+                    self._log_call(None, latency_ms, attempt, "unavailable", str(exc))
+                    raise LLMProviderUnavailableError(
+                        f"{self.provider} endpoint unavailable after {attempt} attempts",
+                        provider=self.provider,
+                        model=self.model,
+                    ) from exc
+
+        raise LLMProviderUnavailableError(
+            f"{self.provider} request failed: {last_exc}",
+            provider=self.provider,
+            model=self.model,
+        )
+
+    def _compute_backoff(self, attempt: int, retry_after_header: str | None = None) -> float:
+        if retry_after_header:
+            try:
+                return min(10.0, max(0.05, float(retry_after_header)))
+            except ValueError:
+                pass
+        exp = self.base_backoff_s * (2 ** (attempt - 1))
+        jitter = random.uniform(0.0, exp * 0.25)
+        return min(10.0, exp + jitter)
 
 
 class OllamaClient(BaseLLMClient):
@@ -44,12 +287,47 @@ class OllamaClient(BaseLLMClient):
         self,
         model: str | None = None,
         base_url: str | None = None,
-        timeout: float = 30.0,
+        timeout: float | None = None,
+        max_retries: int | None = None,
     ) -> None:
         self.provider = "ollama"
-        self.model = model or os.environ.get("OPSAGENT_MODEL", "qwen2.5:7b-instruct")
-        self.base_url = (base_url or os.environ.get("OPSAGENT_OLLAMA_BASE_URL", "http://localhost:11434")).rstrip("/")
-        self.timeout = timeout
+        self.model = model or _env_first("OLLAMA_MODEL", "OPSAGENT_MODEL", default="qwen2.5:3b")
+        self.base_url = (
+            base_url or _env_first("OLLAMA_BASE_URL", "OPSAGENT_OLLAMA_BASE_URL", default="http://localhost:11434")
+        ).rstrip("/")
+        self.timeout = float(timeout if timeout is not None else _env_first("LLM_TIMEOUT_SECONDS", default="30"))
+        self.max_retries = int(max_retries if max_retries is not None else _env_first("LLM_MAX_RETRIES", default="2"))
+
+    def health_check(self) -> dict[str, Any]:
+        """Check local Ollama reachability and whether the configured model is pulled."""
+        try:
+            with httpx.Client(timeout=httpx.Timeout(3.0)) as client:
+                resp = client.get(f"{self.base_url}/api/tags")
+                resp.raise_for_status()
+                models = [m.get("name", "") for m in resp.json().get("models", [])]
+            has_model = any(
+                m == self.model or m.split(":")[0] == self.model.split(":")[0]
+                for m in models
+            )
+            return {
+                "provider": self.provider,
+                "model": self.model,
+                "base_url": self.base_url,
+                "configured": True,
+                "reachable": True,
+                "model_available": has_model,
+                "available_models": models,
+            }
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            return {
+                "provider": self.provider,
+                "model": self.model,
+                "base_url": self.base_url,
+                "configured": True,
+                "reachable": False,
+                "model_available": False,
+                "error": _sanitize_error_text(str(exc)),
+            }
 
     def generate_json(self, system_prompt: str, user_prompt: str, temperature: float = 0.1) -> LLMResponse:
         url = f"{self.base_url}/api/chat"
@@ -63,22 +341,26 @@ class OllamaClient(BaseLLMClient):
             "stream": False,
             "options": {"temperature": temperature},
         }
-        with httpx.Client(timeout=self.timeout) as client:
-            resp = client.post(url, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+        data, latency_ms, attempts = self._post_with_retry(url, payload=payload)
 
         content = data.get("message", {}).get("content", "{}")
         p_tok = int(data.get("prompt_eval_count", 0))
         c_tok = int(data.get("eval_count", 0))
-        return LLMResponse(
+        total_tok = p_tok + c_tok
+        cost = estimate_cost_usd(self.provider, self.model, p_tok, c_tok)
+        result = LLMResponse(
             content=content,
             prompt_tokens=p_tok,
             completion_tokens=c_tok,
-            total_tokens=p_tok + c_tok,
+            total_tokens=total_tok,
             provider=self.provider,
             model=self.model,
+            latency_ms=round(latency_ms, 2),
+            estimated_cost_usd=cost,
+            attempts=attempts,
         )
+        self._log_call(result, latency_ms, attempts, "ok")
+        return result
 
 
 class OpenAIClient(BaseLLMClient):
@@ -89,15 +371,32 @@ class OpenAIClient(BaseLLMClient):
         model: str | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
-        timeout: float = 30.0,
+        timeout: float | None = None,
+        max_retries: int | None = None,
     ) -> None:
         self.provider = "openai"
-        self.model = model or os.environ.get("OPSAGENT_MODEL", "gpt-4o-mini")
-        self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
-        self.base_url = (base_url or os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")).rstrip("/")
-        self.timeout = timeout
+        self.model = model or _env_first("OPENAI_MODEL", "OPSAGENT_MODEL", default="gpt-4o-mini")
+        self.api_key = api_key if api_key is not None else _env_first("OPENAI_API_KEY")
+        self.base_url = (
+            base_url or _env_first("OPENAI_BASE_URL", default="https://api.openai.com/v1")
+        ).rstrip("/")
+        self.timeout = float(timeout if timeout is not None else _env_first("LLM_TIMEOUT_SECONDS", default="30"))
+        self.max_retries = int(max_retries if max_retries is not None else _env_first("LLM_MAX_RETRIES", default="2"))
         if not self.api_key:
-            raise ValueError("OPENAI_API_KEY must be set when OPSAGENT_LLM_PROVIDER=openai")
+            raise LLMConfigurationError(
+                "OPENAI_API_KEY must be set when LLM_PROVIDER=openai",
+                provider=self.provider,
+                model=self.model,
+            )
+
+    def health_check(self) -> dict[str, Any]:
+        return {
+            "provider": self.provider,
+            "model": self.model,
+            "configured": bool(self.api_key),
+            "reachable": None,
+            "requires_external_api": True,
+        }
 
     def generate_json(self, system_prompt: str, user_prompt: str, temperature: float = 0.1) -> LLMResponse:
         url = f"{self.base_url}/chat/completions"
@@ -114,23 +413,101 @@ class OpenAIClient(BaseLLMClient):
             "response_format": {"type": "json_object"},
             "temperature": temperature,
         }
-        with httpx.Client(timeout=self.timeout) as client:
-            resp = client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+        data, latency_ms, attempts = self._post_with_retry(url, payload=payload, headers=headers)
 
         content = data["choices"][0]["message"]["content"]
         usage = data.get("usage", {})
         p_tok = int(usage.get("prompt_tokens", 0))
         c_tok = int(usage.get("completion_tokens", 0))
-        return LLMResponse(
+        total_tok = int(usage.get("total_tokens", p_tok + c_tok))
+        cost = estimate_cost_usd(self.provider, self.model, p_tok, c_tok)
+        result = LLMResponse(
             content=content,
             prompt_tokens=p_tok,
             completion_tokens=c_tok,
-            total_tokens=int(usage.get("total_tokens", p_tok + c_tok)),
+            total_tokens=total_tok,
             provider=self.provider,
             model=self.model,
+            latency_ms=round(latency_ms, 2),
+            estimated_cost_usd=cost,
+            attempts=attempts,
         )
+        self._log_call(result, latency_ms, attempts, "ok")
+        return result
+
+
+class GeminiClient(BaseLLMClient):
+    """Optional client for Google Gemini REST API (no extra SDK required)."""
+
+    DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
+    def __init__(
+        self,
+        model: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+    ) -> None:
+        self.provider = "gemini"
+        self.model = model or _env_first("GEMINI_MODEL", default="gemini-2.0-flash")
+        self.api_key = api_key if api_key is not None else _env_first("GEMINI_API_KEY")
+        self.base_url = (base_url or _env_first("GEMINI_BASE_URL", default=self.DEFAULT_BASE_URL)).rstrip("/")
+        self.timeout = float(timeout if timeout is not None else _env_first("LLM_TIMEOUT_SECONDS", default="30"))
+        self.max_retries = int(max_retries if max_retries is not None else _env_first("LLM_MAX_RETRIES", default="2"))
+        if not self.api_key:
+            raise LLMConfigurationError(
+                "GEMINI_API_KEY must be set when LLM_PROVIDER=gemini",
+                provider=self.provider,
+                model=self.model,
+            )
+
+    def health_check(self) -> dict[str, Any]:
+        return {
+            "provider": self.provider,
+            "model": self.model,
+            "configured": bool(self.api_key),
+            "reachable": None,
+            "requires_external_api": True,
+        }
+
+    def generate_json(self, system_prompt: str, user_prompt: str, temperature: float = 0.1) -> LLMResponse:
+        url = f"{self.base_url}/models/{self.model}:generateContent"
+        headers = {"Content-Type": "application/json"}
+        params = {"key": self.api_key}
+        payload = {
+            "system_instruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {
+                "temperature": temperature,
+                "responseMimeType": "application/json",
+            },
+        }
+        data, latency_ms, attempts = self._post_with_retry(url, payload=payload, headers=headers, params=params)
+
+        candidates = data.get("candidates") or []
+        if not candidates:
+            raise LLMError("Gemini returned no candidates", provider=self.provider, model=self.model)
+        parts = candidates[0].get("content", {}).get("parts") or []
+        content = parts[0].get("text", "{}") if parts else "{}"
+        usage = data.get("usageMetadata", {})
+        p_tok = int(usage.get("promptTokenCount", 0))
+        c_tok = int(usage.get("candidatesTokenCount", 0))
+        total_tok = int(usage.get("totalTokenCount", p_tok + c_tok))
+        cost = estimate_cost_usd(self.provider, self.model, p_tok, c_tok)
+        result = LLMResponse(
+            content=content,
+            prompt_tokens=p_tok,
+            completion_tokens=c_tok,
+            total_tokens=total_tok,
+            provider=self.provider,
+            model=self.model,
+            latency_ms=round(latency_ms, 2),
+            estimated_cost_usd=cost,
+            attempts=attempts,
+        )
+        self._log_call(result, latency_ms, attempts, "ok")
+        return result
 
 
 class MockLLMClient(BaseLLMClient):
@@ -142,6 +519,16 @@ class MockLLMClient(BaseLLMClient):
     def __init__(self, model: str = "mock-opsagent-v1") -> None:
         self.provider = "mock"
         self.model = model
+
+    def health_check(self) -> dict[str, Any]:
+        return {
+            "provider": self.provider,
+            "model": self.model,
+            "configured": True,
+            "reachable": True,
+            "model_available": True,
+            "requires_external_api": False,
+        }
 
     @staticmethod
     def _estimate_tokens(text: str) -> int:
@@ -176,6 +563,7 @@ class MockLLMClient(BaseLLMClient):
             return {}
 
     def generate_json(self, system_prompt: str, user_prompt: str, temperature: float = 0.1) -> LLMResponse:
+        t0 = time.perf_counter()
         prompt_tokens = self._estimate_tokens(system_prompt + "\n" + user_prompt)
 
         if "TASK: DIAGNOSE" in user_prompt:
@@ -187,14 +575,20 @@ class MockLLMClient(BaseLLMClient):
 
         content = json.dumps(payload)
         completion_tokens = self._estimate_tokens(content)
-        return LLMResponse(
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        result = LLMResponse(
             content=content,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=prompt_tokens + completion_tokens,
             provider=self.provider,
             model=self.model,
+            latency_ms=round(latency_ms, 2),
+            estimated_cost_usd=0.0,
+            attempts=1,
         )
+        self._log_call(result, latency_ms, 1, "ok")
+        return result
 
     def _diagnose_from_context(self, user_prompt: str) -> dict[str, Any]:
         ctx = self._extract_json_block(user_prompt, "CONTEXT_JSON")
@@ -393,11 +787,79 @@ class MockLLMClient(BaseLLMClient):
         }
 
 
+SUPPORTED_PROVIDERS = ("ollama", "openai", "gemini", "mock")
+
+
 def get_llm_client(provider: str | None = None, model: str | None = None) -> BaseLLMClient:
-    """Factory returning configured LLM client (mock | ollama | openai)."""
-    selected = (provider or os.environ.get("OPSAGENT_LLM_PROVIDER", "mock")).lower().strip()
+    """Factory returning configured LLM client (ollama | openai | gemini | mock).
+
+    Ollama is the default local provider when no env var is set.
+    """
+    selected = (
+        provider
+        or _env_first("LLM_PROVIDER", "OPSAGENT_LLM_PROVIDER", default="ollama")
+    ).lower().strip()
+
     if selected == "ollama":
         return OllamaClient(model=model)
     if selected == "openai":
         return OpenAIClient(model=model)
-    return MockLLMClient(model=model or "mock-opsagent-v1")
+    if selected == "gemini":
+        return GeminiClient(model=model)
+    if selected == "mock":
+        return MockLLMClient(model=model or "mock-opsagent-v1")
+
+    raise LLMConfigurationError(
+        f"Unsupported LLM provider '{selected}'. Expected one of: {', '.join(SUPPORTED_PROVIDERS)}",
+        provider=selected,
+        model=model or "unknown",
+    )
+
+
+def get_provider_status(active_provider: str | None = None) -> dict[str, Any]:
+    """Return safe, secret-free status for all supported LLM providers."""
+    selected = (
+        active_provider
+        or _env_first("LLM_PROVIDER", "OPSAGENT_LLM_PROVIDER", default="ollama")
+    ).lower().strip()
+    providers: list[dict[str, Any]] = []
+
+    # Ollama (check live reachability)
+    ollama_info = OllamaClient().health_check()
+    ollama_info["active"] = selected == "ollama"
+    ollama_info["is_local"] = True
+    providers.append(ollama_info)
+
+    # OpenAI (never expose key)
+    openai_configured = bool(_env_first("OPENAI_API_KEY"))
+    providers.append(
+        {
+            "provider": "openai",
+            "model": _env_first("OPENAI_MODEL", "OPSAGENT_MODEL", default="gpt-4o-mini"),
+            "configured": openai_configured,
+            "reachable": None,
+            "active": selected == "openai",
+            "is_local": False,
+        }
+    )
+
+    # Gemini (never expose key)
+    gemini_configured = bool(_env_first("GEMINI_API_KEY"))
+    providers.append(
+        {
+            "provider": "gemini",
+            "model": _env_first("GEMINI_MODEL", default="gemini-2.0-flash"),
+            "configured": gemini_configured,
+            "reachable": None,
+            "active": selected == "gemini",
+            "is_local": False,
+        }
+    )
+
+    # Mock (always available for offline/CI)
+    mock_info = MockLLMClient().health_check()
+    mock_info["active"] = selected == "mock"
+    mock_info["is_local"] = True
+    providers.append(mock_info)
+
+    return {"active_provider": selected, "providers": providers}

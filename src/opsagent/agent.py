@@ -21,7 +21,7 @@ from langgraph.types import interrupt
 from pydantic import ValidationError
 from typing_extensions import TypedDict
 
-from opsagent.llm import BaseLLMClient, get_llm_client
+from opsagent.llm import BaseLLMClient, LLMError, get_llm_client
 from opsagent.mcp_server import (
     create_work_order,
     generate_approval_token,
@@ -50,6 +50,10 @@ class AgentState(TypedDict):
     tool_call_count: int
     diagnosis_mode: str
     tokens_used: int
+    llm_provider: str | None
+    llm_model: str | None
+    llm_latency_ms: float
+    estimated_cost_usd: float | None
     diagnosis: dict[str, Any] | None
     is_false_alarm: bool
     work_order: WorkOrder | None
@@ -365,6 +369,8 @@ def node_diagnose(state: AgentState, llm_client: BaseLLMClient | None = None) ->
     user_prompt = f"TASK: DIAGNOSE\n### CONTEXT_JSON\n{json.dumps(context_payload)}"
 
     last_error = ""
+    llm_latency_ms = float(state.get("llm_latency_ms", 0.0) or 0.0)
+    total_cost: float | None = state.get("estimated_cost_usd")
     for attempt in range(2):  # Initial call + 1 retry
         try:
             prompt_for_attempt = user_prompt
@@ -372,6 +378,10 @@ def node_diagnose(state: AgentState, llm_client: BaseLLMClient | None = None) ->
                 prompt_for_attempt += f"\n\nPrevious output failed validation ({last_error}). Return strictly valid Diagnosis JSON."
             resp = client.generate_json(DIAGNOSE_SYSTEM_PROMPT, prompt_for_attempt)
             tokens_used += resp.total_tokens
+            llm_latency_ms += float(getattr(resp, "latency_ms", 0.0) or 0.0)
+            resp_cost = getattr(resp, "estimated_cost_usd", None)
+            if resp_cost is not None:
+                total_cost = round((total_cost or 0.0) + resp_cost, 8)
             parsed = json.loads(resp.content)
             parsed["source"] = "llm"
             parsed["fallback_reason"] = None
@@ -385,6 +395,10 @@ def node_diagnose(state: AgentState, llm_client: BaseLLMClient | None = None) ->
                     "diagnosis": diag_dict,
                     "is_false_alarm": diag_dict["is_false_alarm"],
                     "tokens_used": tokens_used,
+                    "llm_provider": client.provider,
+                    "llm_model": client.model,
+                    "llm_latency_ms": round(llm_latency_ms, 2),
+                    "estimated_cost_usd": total_cost,
                 }
 
             diag_dict = diag_obj.model_dump()
@@ -393,12 +407,16 @@ def node_diagnose(state: AgentState, llm_client: BaseLLMClient | None = None) ->
                 "diagnosis": diag_dict,
                 "is_false_alarm": diag_obj.is_false_alarm,
                 "tokens_used": tokens_used,
+                "llm_provider": client.provider,
+                "llm_model": client.model,
+                "llm_latency_ms": round(llm_latency_ms, 2),
+                "estimated_cost_usd": total_cost,
             }
         except (json.JSONDecodeError, ValidationError, KeyError, TypeError, ValueError) as exc:
             last_error = str(exc)
             logger.warning("Hybrid diagnosis attempt %d failed validation: %s", attempt + 1, last_error)
-        except (OSError, RuntimeError) as exc:
-            last_error = f"LLM client error: {exc}"
+        except (LLMError, OSError, RuntimeError) as exc:
+            last_error = f"LLM client error ({type(exc).__name__}): {exc}"
             logger.warning("Hybrid diagnosis LLM call failed: %s", last_error)
             break
 
@@ -407,6 +425,10 @@ def node_diagnose(state: AgentState, llm_client: BaseLLMClient | None = None) ->
         "diagnosis": diag_dict,
         "is_false_alarm": diag_dict["is_false_alarm"],
         "tokens_used": tokens_used,
+        "llm_provider": client.provider,
+        "llm_model": client.model,
+        "llm_latency_ms": round(llm_latency_ms, 2),
+        "estimated_cost_usd": total_cost,
     }
 
 
@@ -500,7 +522,7 @@ def node_draft_work_order(state: AgentState, llm_client: BaseLLMClient | None = 
                 return {"work_order": wo, "approval_status": "pending", "tokens_used": tokens_used}
             except (json.JSONDecodeError, ValidationError, KeyError, TypeError, ValueError) as exc:
                 logger.warning("Work order draft LLM attempt %d failed: %s", attempt + 1, exc)
-            except (OSError, RuntimeError) as exc:
+            except (LLMError, OSError, RuntimeError) as exc:
                 logger.warning("Work order draft LLM call failed: %s", exc)
                 break
 
@@ -588,11 +610,18 @@ def node_human_approval(state: AgentState) -> dict[str, Any]:
             "final_status": "rejected_by_human",
         }
     elif action == "edit":
-        # Apply human edits if provided
+        # Allow edits ONLY on approved safe fields — never allow tampering with approval_token or asset_id
+        allowed_fields = {"title", "summary", "priority", "steps"}
         edited = human_input.get("edited_data", {}) if isinstance(human_input, dict) else {}
+        updates: dict[str, Any] = {}
         for k, v in edited.items():
-            if hasattr(wo, k):
-                setattr(wo, k, v)
+            if k in allowed_fields and v is not None:
+                if k == "priority" and isinstance(v, str):
+                    updates[k] = PriorityEnum(v.upper())
+                else:
+                    updates[k] = v
+        if updates:
+            wo = WorkOrder.model_validate({**wo.model_dump(), **updates})
         prio_val = wo.priority.value if hasattr(wo.priority, "value") else str(wo.priority)
         token = generate_approval_token(
             asset_id=wo.asset_id,

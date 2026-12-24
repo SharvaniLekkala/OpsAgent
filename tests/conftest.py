@@ -8,6 +8,14 @@ import pytest
 from data.generate import generate_building_data
 
 
+@pytest.fixture(autouse=True)
+def _default_offline_test_env(monkeypatch):
+    """Keep automated pytest runs deterministic and offline by default."""
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("OPSAGENT_LLM_PROVIDER", "mock")
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+
+
 @pytest.fixture(scope="session")
 def db_path(tmp_path_factory):
     """Provide a seeded test database path."""

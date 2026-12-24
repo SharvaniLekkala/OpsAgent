@@ -17,10 +17,18 @@ simulation:
 agent:
   max_investigation_steps: 8
   diagnosis_mode: "hybrid" # "rules" | "hybrid"
-  default_provider: "mock" # "mock" | "ollama" | "openai"
-  model: "qwen2.5:7b-instruct"
+  default_provider: "ollama" # "ollama" | "openai" | "gemini" | "mock"
+  model: "qwen2.5:3b"
   temperature: 0.1
   timeout_seconds: 30
+  max_retries: 2
+
+rag:
+  embed_model: "all-MiniLM-L6-v2"
+  top_k: 2
+  rrf_k: 60
+  vector_weight: 1.0
+  bm25_weight: 1.0
 
 approval:
   token_validity_seconds: 7200
