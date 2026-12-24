@@ -8,6 +8,14 @@ import pytest
 from opsagent.api import app
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _warm_rag_index():
+    """Pre-warm lazy embedding index once so SSE timing tests don't hit cold import lag."""
+    from opsagent.rag import get_runbook_index
+
+    get_runbook_index()
+
+
 @pytest.fixture
 def api_env(db_path, tmp_path, monkeypatch):
     monkeypatch.setenv("OPSAGENT_DB_PATH", str(db_path))

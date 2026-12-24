@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Activity, AlertTriangle, ClipboardList, ShieldCheck } from "lucide-react";
+import { Activity, AlertTriangle, BarChart3, ClipboardList, ShieldCheck } from "lucide-react";
 import AlarmInbox from "./pages/AlarmInbox";
+import Monitoring from "./pages/Monitoring";
 import RunDetail from "./pages/RunDetail";
 import WorkOrders from "./pages/WorkOrders";
 
-type Tab = "alarms" | "run" | "work-orders";
+type Tab = "alarms" | "run" | "work-orders" | "monitoring";
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>("alarms");
@@ -63,6 +64,17 @@ export default function App() {
               <ClipboardList className="h-3.5 w-3.5" />
               Work Orders
             </button>
+            <button
+              onClick={() => setActiveTab("monitoring")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeTab === "monitoring"
+                  ? "bg-slate-800 text-white"
+                  : "text-slate-400 hover:text-white hover:bg-slate-800/50"
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5" />
+              Monitoring
+            </button>
           </nav>
         </div>
       </header>
@@ -76,6 +88,7 @@ export default function App() {
           />
         )}
         {activeTab === "work-orders" && <WorkOrders />}
+        {activeTab === "monitoring" && <Monitoring />}
       </main>
     </div>
   );

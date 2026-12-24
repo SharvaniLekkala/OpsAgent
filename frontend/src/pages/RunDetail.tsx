@@ -171,7 +171,17 @@ export default function RunDetail({ runId, onWorkOrderCreated }: RunDetailProps)
         <div>
           <div className="flex items-center gap-2">
             <span className="font-mono text-xs text-sky-400">{runId}</span>
-            <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-200">
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                run?.status === "awaiting_approval"
+                  ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                  : run?.status === "work_order_created"
+                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                  : run?.status === "rejected_by_human" || run?.status === "error"
+                  ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                  : "bg-slate-800 text-slate-200"
+              }`}
+            >
               {run?.status || "running"}
             </span>
           </div>
@@ -179,8 +189,14 @@ export default function RunDetail({ runId, onWorkOrderCreated }: RunDetailProps)
             Alarm {run?.alarm_id} · Asset {run?.asset_id}
           </h2>
         </div>
-        <div className="flex items-center gap-4 text-xs text-slate-400">
+        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
           <span>Mode: <strong className="text-slate-200">{run?.diagnosis_mode}</strong></span>
+          {run?.llm_provider && (
+            <span>Provider: <strong className="text-sky-300">{run.llm_provider}/{run.llm_model}</strong></span>
+          )}
+          {Boolean(run?.llm_latency_ms) && (
+            <span>Latency: <strong className="text-purple-300">{run?.llm_latency_ms?.toFixed(0)} ms</strong></span>
+          )}
           <span>Tokens: <strong className="text-emerald-400">{run?.tokens_used ?? 0}</strong></span>
         </div>
       </div>

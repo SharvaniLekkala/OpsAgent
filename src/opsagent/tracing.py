@@ -1,9 +1,14 @@
-"""Tracing and observability for OpsAgent.
+"""Structured logging, tracing, and observability for OpsAgent 2.0.
 
-Supports Langfuse cloud/self-hosted tracing when configured,
-with automatic fallback to clean console observability.
+Supports:
+- Structured JSON logging with automatic PII/secret sanitization.
+- Optional Langfuse cloud/self-hosted tracing when configured.
+- Console tracing callback fallback for CLI workflows.
 """
 
+from __future__ import annotations
+
+import json
 import logging
 import os
 from datetime import UTC, datetime
@@ -11,7 +16,35 @@ from typing import Any
 
 from langchain_core.callbacks import BaseCallbackHandler
 
+from opsagent.privacy import sanitize_for_log
+
 logger = logging.getLogger("opsagent.tracing")
+
+
+class JsonLogFormatter(logging.Formatter):
+    """Emit structured JSON logs with PII and secret redaction."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        payload: dict[str, Any] = {
+            "timestamp": datetime.now(UTC).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": sanitize_for_log(record.getMessage()),
+        }
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        return json.dumps(payload, default=str)
+
+
+def configure_structured_logging(level: str | None = None) -> None:
+    """Configure root opsagent logger with structured JSON formatting."""
+    log_level = (level or os.environ.get("OPSAGENT_LOG_LEVEL", "INFO")).upper()
+    target = logging.getLogger("opsagent")
+    target.setLevel(log_level)
+    if not any(isinstance(getattr(h, "formatter", None), JsonLogFormatter) for h in target.handlers):
+        handler = logging.StreamHandler()
+        handler.setFormatter(JsonLogFormatter())
+        target.addHandler(handler)
 
 
 class ConsoleTracingCallbackHandler(BaseCallbackHandler):
@@ -36,7 +69,8 @@ class ConsoleTracingCallbackHandler(BaseCallbackHandler):
         name = serialized.get("name") or "mcp_tool"
         if self.verbose:
             ts = datetime.now(UTC).strftime("%H:%M:%S")
-            print(f"[{ts}] [TRACE:TOOL_CALL] Executing MCP tool: {name} | Args: {input_str[:120]}...")
+            safe_args = sanitize_for_log(input_str[:120])
+            print(f"[{ts}] [TRACE:TOOL_CALL] Executing MCP tool: {name} | Args: {safe_args}...")
 
     def on_tool_end(self, output: str, **kwargs: Any) -> None:
         if self.verbose:

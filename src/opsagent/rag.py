@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, Any
 import chromadb
 from rank_bm25 import BM25Okapi
 
+from opsagent.metrics import METRICS
+
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
 
@@ -293,6 +295,7 @@ class HybridRunbookIndex:
                     "vector_rank": vec_ranks.get(sec_id),
                 }
             )
+        METRICS.record_retrieval(latency_ms=self.last_latency_ms, num_docs=len(results))
         return results
 
 

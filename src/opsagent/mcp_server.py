@@ -18,6 +18,7 @@ import duckdb
 import numpy as np
 from mcp.server.fastmcp import FastMCP
 
+from opsagent.metrics import METRICS
 from opsagent.privacy import sanitize_for_log
 from opsagent.rag import get_runbook_index
 from opsagent.schemas import WorkOrder
@@ -114,6 +115,10 @@ def log_audit(
             [log_id, ts, actor, tool_name, args_str, status, safe_summary[:500]],
         )
         conn.close()
+        METRICS.record_tool_call(tool_name, success=(status in ("SUCCESS", "NOT_FOUND")))
+        if status == "REJECTED_UNAUTHORIZED":
+            METRICS.record_security_event("invalid_approval")
+            METRICS.record_security_event("unauthorized_tool")
     except (duckdb.Error, OSError) as e:
         print(f"[AUDIT LOG WARNING] Failed to record audit log: {e}")
 

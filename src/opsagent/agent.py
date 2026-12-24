@@ -30,6 +30,7 @@ from opsagent.mcp_server import (
     query_telemetry,
     search_runbook,
 )
+from opsagent.metrics import METRICS
 from opsagent.privacy import scan_and_mask_pii
 from opsagent.schemas import Diagnosis, PriorityEnum, RootCauseEnum, WorkOrder, WorkOrderDraftLLM
 from opsagent.security import detect_prompt_injection, neutralize_untrusted_text
@@ -361,6 +362,7 @@ def node_diagnose(state: AgentState, llm_client: BaseLLMClient | None = None) ->
     inj_input = detect_prompt_injection(raw_alarm_desc, source="alarm_description")
     if inj_input.is_suspicious:
         logger.warning("Prompt-injection pattern detected in alarm_description (rules=%s)", inj_input.matched_rules)
+        METRICS.record_security_event("prompt_injection")
 
     # Mask PII before sending to external cloud providers (or when policy always masks)
     mask_external_only = os.environ.get("PII_MASK_EXTERNAL_ONLY", "true").lower() in ("1", "true", "yes")
@@ -369,6 +371,8 @@ def node_diagnose(state: AgentState, llm_client: BaseLLMClient | None = None) ->
     if is_external or not mask_external_only:
         pii_res = scan_and_mask_pii(alarm_desc_for_llm)
         alarm_desc_for_llm = pii_res.text
+        if pii_res.has_pii:
+            METRICS.record_security_event("pii_detected", count=sum(pii_res.entity_counts.values()))
 
     compact_rb = []
     for r in state.get("runbook_sections", []):
@@ -380,6 +384,7 @@ def node_diagnose(state: AgentState, llm_client: BaseLLMClient | None = None) ->
                 r.get("section_id"),
                 inj_rb.matched_rules,
             )
+            METRICS.record_security_event("prompt_injection")
         if is_external or not mask_external_only:
             rb_content = scan_and_mask_pii(rb_content).text
         compact_rb.append({"section_id": r.get("section_id"), "title": r.get("title"), "content": rb_content})
@@ -416,6 +421,7 @@ def node_diagnose(state: AgentState, llm_client: BaseLLMClient | None = None) ->
             contradiction = _contradicts_hard_telemetry(diag_obj, asset_type, compact_telem)
             if contradiction:
                 logger.warning("Hybrid diagnosis contradicted telemetry (%s). Falling back to rules.", contradiction)
+                METRICS.record_fallback()
                 diag_dict = _run_rules_diagnosis(state, source="rules_fallback", fallback_reason=contradiction)
                 return {
                     "diagnosis": diag_dict,
@@ -447,6 +453,7 @@ def node_diagnose(state: AgentState, llm_client: BaseLLMClient | None = None) ->
             break
 
     diag_dict = _run_rules_diagnosis(state, source="rules_fallback", fallback_reason=last_error)
+    METRICS.record_fallback()
     return {
         "diagnosis": diag_dict,
         "is_false_alarm": diag_dict["is_false_alarm"],

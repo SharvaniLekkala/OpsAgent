@@ -33,6 +33,8 @@ from typing import Any
 
 import httpx
 
+from opsagent.metrics import METRICS
+
 logger = logging.getLogger("opsagent.llm")
 
 # Known per-1M-token pricing (USD): (input_per_1m, output_per_1m).
@@ -175,6 +177,14 @@ class BaseLLMClient(ABC):
             logger.info("LLM call succeeded %s", json.dumps(payload))
         else:
             logger.warning("LLM call failed %s", json.dumps(payload))
+        METRICS.record_llm_call(
+            provider=self.provider,
+            model=self.model,
+            latency_ms=latency_ms,
+            total_tokens=resp.total_tokens if resp else 0,
+            success=(status == "ok"),
+            estimated_cost_usd=resp.estimated_cost_usd if resp else None,
+        )
 
     def _post_with_retry(
         self,
