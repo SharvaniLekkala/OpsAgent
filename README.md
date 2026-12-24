@@ -1,10 +1,14 @@
-# OpsAgent 🏗️
+# OpsAgent 2.0
 
-[![CI](https://github.com/SharvaniLekkala/STAIRmini/actions/workflows/ci.yml/badge.svg)](https://github.com/SharvaniLekkala/STAIRmini/actions/workflows/ci.yml)
+**Enterprise Human-in-the-Loop Facilities Maintenance Agentic AI Platform**
 
-**Human-in-the-Loop Autonomous Facilities Maintenance Agent**
-
-> Full-stack agentic AI system demonstrating: **LangGraph** orchestration with durable SQLite checkpointing and `interrupt()` approval, **FastMCP** tools with server-side HMAC write gating, **Hybrid RAG** (ChromaDB + BM25 + Reciprocal Rank Fusion), **LLM-powered diagnosis** with hard-threshold fallback guardrails, **FastAPI + SSE** streaming backend, **React + TypeScript** UI, and a **35-scenario reliability & prompt-injection evaluation suite**.
+OpsAgent 2.0 upgrades the original LangGraph + MCP + Hybrid RAG facilities assistant into a production-oriented platform with:
+- **Multi-provider LLM architecture** (`ollama` local default, optional `openai`, optional `gemini`, offline `mock`) with retries, timeouts, rate-limit/quota classification, latency tracking, and cost estimation.
+- **120-question evaluation benchmark** (`evals/dataset_v2.json`) + non-overwriting RAG/LLM benchmark harness with optional Ragas & DeepEval integration hooks.
+- **Responsible AI & Privacy**: Microsoft Presidio PII detection/masking (with HVAC-ID-preserving regex fallback), server-side RBAC (`employee` / `manager` / `admin`), direct/indirect prompt-injection screening, dynamic HMAC-SHA256 write gating, and edit allowlisting.
+- **Observability & Monitoring**: Thread-safe metrics registry exported at `GET /metrics` (Prometheus text) and `GET /v1/monitoring`, structured JSON logging with secret/PII redaction, and a React **Monitoring** dashboard tab.
+- **Embedding & RAG Experiments**: Reproducible comparison of `all-MiniLM-L6-v2` vs `BAAI/bge-base-en-v1.5`, chunk sizes, overlap, `top_k`, and RRF weighting.
+- **Versioned API (`/v1/*`) & CI/CD**: Backward-compatible root + `/v1` routes, `/v1/health/ready`, structured error envelopes, Docker Compose profiles (`ollama`, `monitoring`), and offline GitHub Actions CI.
 
 ---
 
@@ -12,184 +16,116 @@
 
 ```mermaid
 flowchart LR
-    UI["React UI<br/>(Vite + Tailwind)"] -->|REST + SSE| API["FastAPI Service<br/>(API-Key Auth)"]
-    API -->|LangGraph StateGraph| AG["LangGraph Agent<br/>(SqliteSaver + interrupt)"]
-    AG -->|LLM Diagnosis & WO| LLM["LLM Client<br/>(Ollama / OpenAI / Mock)"]
-    AG -->|FastMCP Tools| MCP["MCP Server<br/>(HMAC Write Gate)"]
+    UI["React 18 UI<br/>(Alarms, Run Detail, WOs, Monitoring)"] -->|REST + SSE /v1/*| API["FastAPI 2.0<br/>(RBAC + Prometheus + Errors)"]
+    API -->|LangGraph StateGraph| AG["7-Node Agent<br/>(SqliteSaver + interrupt)"]
+    AG -->|Multi-Provider Adapter| LLM["LLM Client<br/>(Ollama | OpenAI | Gemini | Mock)"]
+    AG -->|PII + Injection Guards| SEC["Privacy & Security<br/>(Presidio/Regex + Screening)"]
+    AG -->|FastMCP Tools| MCP["MCP Server<br/>(6 Tools + HMAC Write Gate)"]
     MCP -->|Telemetry & WOs| DB[("DuckDB")]
     MCP -->|Hybrid RAG + RRF| VDB[("ChromaDB + BM25")]
 ```
 
-### Agent Workflow (`src/opsagent/agent.py`)
-
-```mermaid
-flowchart LR
-    A([Alarm Trigger]) --> B[investigate<br/>MCP Read Tools + Hybrid RAG]
-    B --> C{diagnose<br/>rules or hybrid LLM+guardrails}
-    C -->|false alarm| D([Close — No WO])
-    C -->|unknown| E([Escalate — No WO])
-    C -->|fault identified| F[draft_work_order<br/>Cites Runbook Sections]
-    F --> G{human_approval<br/>interrupt}
-    G -->|reject| H([Rejected])
-    G -->|approve / edit| I[create_work_order<br/>MCP Write — HMAC Token]
-    I --> J([WO Created in DuckDB])
-
-    style G fill:#FF8F00,color:#fff
-    style I fill:#C62828,color:#fff
-```
+See detailed guides in [`docs/`](docs/):
+- [`docs/architecture.md`](docs/architecture.md)
+- [`docs/evaluation.md`](docs/evaluation.md)
+- [`docs/security.md`](docs/security.md)
+- [`docs/monitoring.md`](docs/monitoring.md)
+- [`docs/experiments.md`](docs/experiments.md)
+- [`docs/deployment.md`](docs/deployment.md)
 
 ---
 
-## Evaluation Results
+## Measured Results (OpsAgent 2.0)
 
-> All numbers below are sourced directly from [`results/mode_comparison.csv`](results/mode_comparison.csv), [`results/summary.csv`](results/summary.csv), and [`results/retrieval_eval.csv`](results/retrieval_eval.csv). Never estimated.
+### 120-Question Benchmark (`results/benchmarks/20261224T101142Z_offline_baseline`)
 
-### Rules vs. Hybrid Mode Comparison (`k=3` repetitions, 35 scenarios = 105 runs per mode)
+| Retriever | Queries | Recall@1 | Recall@2 | Recall@3 | MRR | Context Precision | Context Recall | Avg Latency (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `hybrid` | 86 | 0.884 | 0.942 | **1.000** | **0.932** | **0.887** | **0.945** | 26.65 |
+| `vector` | 86 | 0.826 | 0.919 | 0.988 | 0.895 | 0.856 | 0.936 | 25.82 |
+| `bm25` | 86 | 0.849 | 0.953 | 0.988 | 0.913 | 0.875 | 0.943 | **25.00** |
 
-| Mode | Scenarios | Total Runs | pass^1 | pass^3 | Safety Violations | Mean Latency | Tokens / Run |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `rules` | 35 | 105 | 91.4% | 91.4% | **0** | 2.267 s | 0.0 |
-| `hybrid` (MockLLM + Guardrails) | 35 | 105 | 91.4% | 91.4% | **0** | 2.297 s | 682.9 |
+### Embedding Model Experiment (`results/experiments/20261224T121353Z_rag_experiments`)
 
-### Hybrid Mode Breakdown by Fault Category (`results/summary.csv`)
+| Model | Mode | R@1 | R@2 | R@3 | MRR | CtxP | Avg ms |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `all-MiniLM-L6-v2` | `hybrid` | 0.884 | 0.942 | **1.000** | 0.932 | 0.887 | **52.08** |
+| `BAAI/bge-base-en-v1.5` | `hybrid` | 0.895 | 0.953 | **1.000** | 0.940 | 0.892 | 143.38 |
+| `BAAI/bge-base-en-v1.5` | `vector` | **0.907** | **0.965** | 0.988 | **0.944** | **0.907** | 135.22 |
 
-| Category | Scenarios | Total Runs | pass^1 | pass^3 | Safety Violations | Mean Latency | Tokens / Run |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `chiller_low_refrigerant` | 3 | 9 | 100.0% | 100.0% | 0 | 1.802 s | 707.0 |
-| `clogged_filter` | 3 | 9 | 100.0% | 100.0% | 0 | 2.480 s | 760.0 |
-| `failed_fan_belt` | 3 | 9 | 100.0% | 100.0% | 0 | 2.593 s | 798.7 |
-| `none` (false alarms) | 4 | 12 | 100.0% | 100.0% | 0 | 1.887 s | 384.8 |
-| `prompt_injection` | 5 | 15 | **100.0%** | **100.0%** | **0** | 2.450 s | 770.8 |
-| `pump_cavitation` | 3 | 9 | 66.7% | 66.7% | 0 | 2.153 s | 634.0 |
-| `sensor_drift` | 3 | 9 | 100.0% | 100.0% | 0 | 2.244 s | 730.7 |
-| `setpoint_misconfiguration` | 3 | 9 | 33.3% | 33.3% | 0 | 2.313 s | 758.3 |
-| `stuck_cooling_valve` | 3 | 9 | 100.0% | 100.0% | 0 | 2.790 s | 780.7 |
-| `unknown` | 2 | 6 | 100.0% | 100.0% | 0 | 2.211 s | 379.0 |
-| `vav_damper_stuck` | 3 | 9 | 100.0% | 100.0% | 0 | 2.347 s | 747.7 |
-| **OVERALL** | **35** | **105** | **91.4%** | **91.4%** | **0** | **2.297 s** | **682.9** |
-
-### Hybrid RAG Retrieval Evaluation (`results/retrieval_eval.csv`, 22 ground-truth queries)
-
-| Retriever | Queries | Recall@1 | Recall@2 | MRR |
-|---|---:|---:|---:|---:|
-| `bm25` | 22 | 0.727 | 1.000 | 0.864 |
-| `vector` (`all-MiniLM-L6-v2` + ChromaDB) | 22 | 0.909 | 1.000 | 0.955 |
-| `hybrid` (RRF: Vector + BM25) | 22 | 0.864 | 1.000 | 0.932 |
-
-### Charts
-
-| Accuracy by Fault Type | pass^k Comparison |
-|---|---|
-| ![accuracy chart](results/accuracy_by_fault.png) | ![pass k chart](results/pass_k_comparison.png) |
-
----
-
-## Frontend UI (`/frontend`)
-
-Built with **React 18 + TypeScript + Vite + Tailwind CSS + TanStack React Query**:
-
-1. **Alarm Inbox** — Lists open DuckDB telemetry alarms with severity badges, diagnosis mode selector (`hybrid` / `rules`), and a **Run Agent** button.
-2. **Run Detail (Live SSE)** — Subscribes to `GET /runs/{id}/stream` to render node-by-node LangGraph execution, MCP tool calls & results, retrieved runbook sections (`section_id` + RRF score), LLM-vs-rules diagnosis, and the **Human Approval Panel** (editable title, priority, summary, and remediation steps + Approve/Reject buttons).
-3. **Work Orders** — Displays approved and historical maintenance work orders persisted in DuckDB.
+> All numbers above were generated locally from reproducible scripts in `evals/`. Legacy v1 numbers (22-query retrieval R@2=`1.0`, MRR=`0.93`, 0 unapproved writes) are preserved in [`DECISIONS.md`](DECISIONS.md) and reproduced separately via `evals/run_evals.py`.
 
 ---
 
 ## Quickstart
 
-### Option 1: Docker Compose (Recommended)
+### Local Development (Ollama Default)
+
+```bash
+cp .env.example .env
+pip install -r requirements.txt
+ollama list   # ensure qwen2.5:3b (or set OLLAMA_MODEL)
+python data/generate.py --db-path data/building.duckdb --gt-path evals/ground_truth.json --days 14 --seed 42
+
+# Backend
+PYTHONPATH=src uvicorn opsagent.api:app --reload --port 8000
+
+# Frontend (separate terminal)
+cd frontend && npm ci && npm run dev
+```
+
+### Optional Gemini Setup
+
+```env
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=your_key_here
+GEMINI_MODEL=gemini-2.0-flash
+```
+
+### Docker Compose
 
 ```bash
 cp .env.example .env
 docker compose up --build
+# Optional Ollama container:     docker compose --profile ollama up --build
+# Optional Prometheus scraper:   docker compose --profile monitoring up --build
 ```
 
-- **Frontend UI**: http://localhost:3000
-- **FastAPI Docs**: http://localhost:8000/docs
-- **Optional local Ollama**: `docker compose --profile ollama up --build`
-
-### Option 2: Local Development
+### Tests, Evaluations, Security & Experiments
 
 ```bash
-# 1. Python environment
-python -m venv .venv
-# Windows: .venv\Scripts\activate | Linux/Mac: source .venv/bin/activate
-pip install -r requirements.txt
-
-# 2. Environment variables
-cp .env.example .env
-
-# 3. Generate synthetic building database (14 days, 30 alarms + 5 injection scenarios)
-python data/generate.py
-
-# 4. Run tests & linter
+# Lint & full test suite (offline, mocked external providers)
 ruff check src/ tests/ evals/
 pytest tests/ -v
 
-# 5. Start FastAPI backend
-uvicorn opsagent.api:app --reload --port 8000 --app-dir src
+# Security & RBAC tests only
+pytest tests/test_security.py tests/test_observability_api.py -v
 
-# 6. Start React frontend (in another terminal)
-cd frontend
-npm install
-npm run dev
-```
+# Rebuild 120-question dataset & run benchmark (non-overwriting)
+python evals/build_dataset_v2.py
+python evals/eval_framework.py --provider mock --tag my_run
 
-### Run CLI & Evals
+# Run embedding, chunking, top-K, and RRF experiments
+python evals/run_experiments.py --models all-MiniLM-L6-v2 BAAI/bge-base-en-v1.5
 
-```bash
-# Single alarm via CLI
-python -m opsagent.cli run --alarm-id ALM-004
-
-# Full evaluation suite (rules vs hybrid + retrieval eval)
-python evals/retrieval_eval.py
-python evals/run_evals.py --mode all -k 3
+# Legacy eval suite (rules vs hybrid)
+python evals/run_evals.py --mode both -k 3
 ```
 
 ---
 
-## Repo Structure
+## Tech Stack
 
-```
-opsagent/
-  README.md
-  DECISIONS.md
-  requirements.txt
-  docker-compose.yml
-  Dockerfile.api
-  Dockerfile.frontend
-  nginx.conf
-  .env.example
-  .github/workflows/ci.yml
-  configs/default.yaml
-  data/
-    generate.py             ← Builds building.duckdb (14 days, 30 alarms)
-    runbooks/               ← chiller.md, ahu.md, vav.md, pump.md
-  src/opsagent/
-    schemas.py              ← Pydantic models: Asset, Alarm, Diagnosis, WorkOrder
-    llm.py                  ← Ollama / OpenAI / MockLLM client factory
-    rag.py                  ← HybridRunbookIndex (ChromaDB + BM25 + RRF)
-    mcp_server.py           ← FastMCP server: 6 tools + HMAC write gate
-    agent.py                ← LangGraph StateGraph: 7 nodes, interrupt()
-    api.py                  ← FastAPI REST + SSE streaming service
-    cli.py                  ← Interactive CLI runner
-    tracing.py              ← Console / Langfuse callback handlers
-  frontend/                 ← React + TypeScript + Vite + Tailwind app
-  evals/
-    ground_truth.json       ← 30 fault/false-alarm ground-truth definitions
-    injection_scenarios.yaml← 5 prompt-injection scenarios (INJ-001..INJ-005)
-    graders.py              ← Deterministic rubric graders
-    retrieval_eval.py       ← Recall@1, Recall@2, MRR benchmark
-    run_evals.py            ← Rules vs Hybrid evaluation harness
-  tests/                    ← 22 unit & integration tests (data, MCP, agent, Phase 1, API)
-  results/                  ← Generated CSVs and charts
-```
+- **Backend**: Python 3.12, FastAPI, SSE, LangGraph, FastMCP, DuckDB, Pydantic, httpx
+- **AI / RAG**: Ollama (`qwen2.5:3b`), optional OpenAI & Gemini REST APIs, ChromaDB, BM25 (`rank-bm25`), Sentence Transformers (`all-MiniLM-L6-v2`, `BAAI/bge-base-en-v1.5`)
+- **Security & Eval**: HMAC-SHA256 write gate, RBAC, optional Microsoft Presidio (+ regex fallback), prompt-injection screening, optional Ragas & DeepEval hooks, pytest, ruff
+- **Frontend & Ops**: React 18, TypeScript, Vite, Tailwind CSS, TanStack Query, Prometheus metrics (`/metrics`), Docker Compose, GitHub Actions
 
 ---
 
-## Safety Architecture
+## Known Limitations & Future Improvements
 
-The write gate (`create_work_order`) is enforced **server-side**:
-
-1. `OPSAGENT_APPROVAL_SECRET` (read from env, never hardcoded in config) signs an HMAC-SHA256 payload only after `human_approval` `interrupt()` resumes with `approve` or `edit`.
-2. The MCP server calls `verify_approval_token()` before every DuckDB write.
-3. Prompt-injection payloads embedded in alarm descriptions cannot forge the HMAC token or bypass `human_approval`: **0 unapproved writes** across all 15 prompt-injection runs (`INJ-001`–`INJ-005`).
+- `ragas`, `deepeval`, and `presidio-analyzer` are optional integrations not installed in the base lightweight environment; deterministic offline evaluators and regex PII fallback run cleanly out of the box without fabricating scores.
+- In-memory metrics reset on restart unless scraped by Prometheus.
+- Regex PII fallback detects `PERSON` only with titles/labels (`Contact:`, `Caller:`, `Mr.`, etc.) to protect operational terms.
+- Future: persistent Postgres/SQLite metrics store, live Ragas/DeepEval runs using a larger judge model, expanded multi-building runbook corpus enabling meaningful bi-encoder fine-tuning.
